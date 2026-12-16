@@ -145,6 +145,10 @@ def create_tournament(
     prize_pool: float | int = 0,
     prizes: list[dict] | None = None,
     min_threshold: float = 0,
+    created_by: int | None = None,
+    is_user_created: bool = False,
+    escrow_stars: float = 0,
+    escrow_gifts: list[dict] | None = None,
 ) -> dict:
     now = datetime.now()
     t_id = f"t_{int(now.timestamp())}_{uuid4().hex[:4]}"
@@ -190,6 +194,10 @@ def create_tournament(
         "status": "active",
         "prizes_distributed": False,
         "created_at": now.isoformat(),
+        "created_by": int(created_by) if created_by is not None else None,
+        "is_user_created": bool(is_user_created),
+        "escrow_stars": float(escrow_stars or 0),
+        "escrow_gifts": list(escrow_gifts or []),
     }
 
     db.tournaments.append(tournament)
@@ -479,11 +487,13 @@ def distribute_tournament_prizes(tournament_id: str) -> dict:
             pass
 
     distributed = []
+    awarded_places: set[int] = set()
     for entry in leaderboard:
         rank = entry.get("rank")
         prize_cfg = prize_by_place.get(int(rank)) if rank else None
         if not prize_cfg:
             continue
+        awarded_places.add(int(rank))
 
         prize_type = str(prize_cfg.get("prize_type", "stars")).lower()
         uid = str(entry["user_id"])
@@ -575,6 +585,35 @@ def distribute_tournament_prizes(tournament_id: str) -> dict:
                 "stars": stars_award,
                 "name": entry["display_name"],
             })
+
+    # Return any unawarded prizes (e.g. fewer participants than prize places) back to creator
+    if t.get("is_user_created") and t.get("created_by") is not None:
+        creator_data = db.users.get(str(t.get("created_by")))
+        if isinstance(creator_data, dict):
+            escrow_gifts = t.get("escrow_gifts") or []
+            for place_num, prize_cfg in prize_by_place.items():
+                if place_num in awarded_places:
+                    continue
+                p_type = str(prize_cfg.get("prize_type", "stars")).lower()
+                if p_type == "nft":
+                    src_id = str(prize_cfg.get("source_gift_id") or "")
+                    gift_obj = next(
+                        (g for g in escrow_gifts if isinstance(g, dict) and str(g.get("id") or "") == src_id),
+                        None,
+                    )
+                    if gift_obj:
+                        inv = creator_data.setdefault("miniapp_inventory", [])
+                        if isinstance(inv, list) and not any(
+                            isinstance(x, dict) and str(x.get("id") or "") == src_id for x in inv
+                        ):
+                            inv.insert(0, gift_obj)
+                elif p_type == "stars":
+                    try:
+                        refund_stars = float(prize_cfg.get("reward", 0) or 0)
+                    except (ValueError, TypeError):
+                        refund_stars = 0.0
+                    if refund_stars > 0:
+                        add_star_balance(creator_data, refund_stars)
 
     t["prizes_distributed"] = True
     t["status"] = "finished"

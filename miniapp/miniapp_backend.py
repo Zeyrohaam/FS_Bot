@@ -64,14 +64,35 @@ from utils.cases import (
     get_case_items,
     set_case_chances,
 )
-from utils.helpers import add_star_balance, add_ton_balance, sub_star_balance, sub_ton_balance
+from utils.helpers import (
+    add_bonus_star_balance,
+    add_bonus_ton_balance,
+    add_star_balance,
+    add_ton_balance,
+    get_numeric_bonus_stars,
+    get_numeric_bonus_ton,
+    sub_bonus_star_balance,
+    sub_bonus_ton_balance,
+    sub_star_balance,
+    sub_ton_balance,
+)
 from utils.pricing import (
+    get_bonus_wager_x,
+    get_premium_price_ton,
     get_premium_prices,
+    get_premium_prices_ton,
     get_star_packages,
+    get_star_packages_ton,
+    get_star_price_ton,
     get_star_rates,
+    get_ton_rate,
+    update_bonus_wager_x,
     update_premium_prices,
+    update_premium_prices_ton,
     update_star_packages,
+    update_star_packages_ton,
     update_star_rates,
+    update_ton_rate,
 )
 from utils.referrals import bind_referral, get_user_referral_summary, reward_referrer_for_purchase
 from utils.ton_rate import ton_to_uah_buy_price, uah_to_ton
@@ -1491,6 +1512,7 @@ class WithdrawIn(BaseModel):
     init_data: str
     asset: Literal['stars', 'ton']
     amount: float = Field(gt=0)
+    ton_address: str | None = None
 
 
 class InventoryGiftActionIn(BaseModel):
@@ -1508,12 +1530,14 @@ class RouletteSpinIn(BaseModel):
     amount: float = Field(gt=0)
     currency: Literal['stars', 'ton']
     color: Literal['red', 'white', 'green']
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 
 class MinesStartIn(BaseModel):
     init_data: str
     amount: float = Field(gt=0)
     currency: Literal['stars', 'ton']
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 
 class MinesRevealIn(BaseModel):
@@ -1526,6 +1550,7 @@ class CrashPlayIn(BaseModel):
     amount: float = Field(gt=0)
     currency: Literal['stars', 'ton']
     auto_cashout: float | None = None
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 
 class CoinPlayIn(BaseModel):
@@ -1533,11 +1558,17 @@ class CoinPlayIn(BaseModel):
     amount: float = Field(gt=0)
     currency: Literal['stars', 'ton']
     choice: Literal['eagle', 'tails', 'edge']
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 
 class CrashCashoutIn(BaseModel):
     init_data: str
     cashout_x: float = Field(gt=0)
+
+
+class CrashTickIn(BaseModel):
+    init_data: str
+    current_x: float = Field(gt=0)
 
 
 class CrashFinishIn(BaseModel):
@@ -1555,11 +1586,13 @@ class CasinoRacketIn(BaseModel):
     init_data: str
     amount: float = Field(gt=0)
     currency: Literal['stars', 'ton']
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 
 class CasinoCaseOpenIn(BaseModel):
     init_data: str
     tier: Literal['basic', 'silver', 'gold', 'case150', 'case250', 'case400', 'case600']
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 
 class CasinoUpgradeBuyIn(BaseModel):
@@ -1573,6 +1606,7 @@ class UpgradePlayIn(BaseModel):
     gift_id: str | None = None
     stars_amount: float | None = None
     target_model: str
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 
 class ProofMetaIn(BaseModel):
@@ -1589,6 +1623,28 @@ class AdminStarPackagesIn(BaseModel):
 class AdminPremiumPricesIn(BaseModel):
     init_data: str
     prices: dict
+
+
+class AdminTonRateIn(BaseModel):
+    init_data: str
+    ton_rate: float
+
+
+class AdminBonusWagerIn(BaseModel):
+    init_data: str
+    bonus_wager_x: float
+
+
+class AdminStarPackagesTonIn(BaseModel):
+    init_data: str
+    packages: dict | None = None
+    auto: bool = False
+
+
+class AdminPremiumPricesTonIn(BaseModel):
+    init_data: str
+    prices: dict | None = None
+    auto: bool = False
 
 
 class AdminNftPricesIn(BaseModel):
@@ -1621,7 +1677,10 @@ class AdminPromoCreateIn(BaseModel):
     init_data: str
     code: str
     max_uses: int = Field(gt=0)
-    amount_stars: int = Field(gt=0)
+    amount_stars: int | None = None
+    amount: float | None = None
+    currency: Literal['stars', 'ton'] = 'stars'
+    balance_target: Literal['main', 'bonus'] = 'bonus'
 
 
 class AdminSuggestionActionIn(BaseModel):
@@ -1716,6 +1775,7 @@ class AdminBalanceAdjustmentIn(BaseModel):
     init_data: str
     user_id: int
     currency: Literal['stars', 'ton']
+    balance_target: Literal['main', 'bonus'] = 'main'
     amount: float
     reason: str = Field(min_length=3, max_length=500)
 
@@ -1759,6 +1819,19 @@ class AdminTournamentCreateIn(BaseModel):
 class AdminTournamentActionIn(BaseModel):
     init_data: str | None = 'desktop'
     tournament_id: str
+
+
+class UserTournamentCreateIn(BaseModel):
+    init_data: str
+    title: str
+    description: str = ''
+    metric: str
+    games: list[str] = []
+    start_time: str | None = None
+    end_time: str | None = None
+    prize_pool: float = 0
+    prizes: list[dict] = []
+    min_threshold: float = 0
 
 
 ROULETTE_RED_PAYOUT = 2.0
@@ -2007,6 +2080,10 @@ def _serialize_profile_from_user(user_data: dict) -> dict:
     return {
         'balance_stars': round(get_numeric_balance(user_data), 4),
         'balance_ton': round(get_numeric_ton_balance(user_data), 4),
+        'bonus_stars': round(get_numeric_bonus_stars(user_data), 4),
+        'bonus_ton': round(get_numeric_bonus_ton(user_data), 4),
+        'bonus_stars_wager_left': round(float(user_data.get('bonus_stars_wager_left', 0) or 0), 2),
+        'bonus_ton_wager_left': round(float(user_data.get('bonus_ton_wager_left', 0) or 0), 4),
         'total_stars': int(user_data.get('total_stars', 0) or 0),
         'username': user_data.get('username'),
         'registration_date': user_data.get('registration_date'),
@@ -2118,7 +2195,11 @@ def _serialize_bootstrap(tg_user, user_data) -> dict:
         'profile': _serialize_profile(tg_user.id),
         'pricing': {
             'star_packages': get_star_packages(),
+            'star_packages_ton': get_star_packages_ton(),
             'premium_prices': get_premium_prices(),
+            'premium_prices_ton': get_premium_prices_ton(),
+            'ton_rate': get_ton_rate(),
+            'bonus_wager_x': get_bonus_wager_x(),
             'nft_gift_prices': _get_nft_manual_prices(),
             'nft_gift_images': _get_nft_manual_images(),
             'nft_case_chances': _get_nft_case_chances(),
@@ -2167,10 +2248,8 @@ def _find_user_id_by_username(username: str | None) -> int | None:
 
 
 def _create_transaction(payload: dict) -> dict:
-    db.refresh()
-    transaction = {'id': db.transaction_id_counter, **payload, 'date': datetime.now().strftime('%d.%m.%Y %H:%M'), 'source': 'app'}
-    db.transactions.append(transaction)
-    db.transaction_id_counter += 1
+    transaction = {**payload, 'date': datetime.now().strftime('%d.%m.%Y %H:%M'), 'source': 'app'}
+    transaction = db.add_transaction(transaction)
     db.save_data()
     return transaction
 
@@ -2183,10 +2262,11 @@ def _ton_amount_for_uah(amount_uah: float) -> float:
 
 
 def _build_stars_instructions(stars: int, price: float, payment_method: str, target_username: str | None) -> dict:
-    ton_amount = _ton_amount_for_uah(price)
+    ton_amount = get_star_price_ton(stars)
     result = {
         'stars': stars,
         'price_uah': round(price, 2),
+        'amount_ton': ton_amount,
         'payment_method': payment_method,
         'target_username': target_username,
         'upload_required': payment_method in {'mono', 'ton_wallet'},
@@ -2245,10 +2325,11 @@ def _calculate_stars_order_price(stars: int) -> float:
 
 
 def _build_premium_instructions(months: int, price: float, payment_method: str) -> dict:
-    ton_amount = _ton_amount_for_uah(price)
+    ton_amount = get_premium_price_ton(months)
     result = {
         'months': months,
         'price_uah': round(price, 2),
+        'amount_ton': ton_amount,
         'payment_method': payment_method,
         'upload_required': payment_method in {'mono', 'ton_wallet'},
     }
@@ -2297,7 +2378,9 @@ def _build_ton_topup_preview(ton_amount: float, payment_method: str) -> dict:
     }
 
 
-def _user_balance(user_data: dict, currency: str) -> float:
+def _user_balance(user_data: dict, currency: str, balance_mode: str = 'main') -> float:
+    if balance_mode == 'bonus':
+        return get_numeric_bonus_ton(user_data) if currency == 'ton' else get_numeric_bonus_stars(user_data)
     return get_numeric_ton_balance(user_data) if currency == 'ton' else get_numeric_balance(user_data)
 
 
@@ -2309,24 +2392,31 @@ def _set_user_balance(user_data: dict, currency: str, value: float) -> None:
         user_data['total_stars'] = float(user_data.get('total_stars', 0) or 0)
 
 
-def _sub_balance_checked(user_data: dict, currency: str, amount: float) -> None:
+def _sub_balance_checked(user_data: dict, currency: str, amount: float, balance_mode: str = 'main') -> None:
     try:
         amount = float(amount)
     except (ValueError, TypeError):
         _error(400, 'Некорректная сумма')
     if not math.isfinite(amount) or amount <= 0:
         _error(400, 'Сумма списания должна быть положительным числом')
+    mode = 'bonus' if balance_mode == 'bonus' else 'main'
     with _BALANCE_LOCK:
-        current = _user_balance(user_data, currency)
+        current = _user_balance(user_data, currency, mode)
         if not math.isfinite(current) or amount > current:
-            _error(400, 'Недостаточно средств на балансе')
-        if currency == 'ton':
-            sub_ton_balance(user_data, amount)
+            _error(400, 'Недостаточно средств на бонусном балансе' if mode == 'bonus' else 'Недостаточно средств на основном балансе')
+        if mode == 'bonus':
+            if currency == 'ton':
+                sub_bonus_ton_balance(user_data, amount)
+            else:
+                sub_bonus_star_balance(user_data, amount)
         else:
-            sub_star_balance(user_data, amount)
+            if currency == 'ton':
+                sub_ton_balance(user_data, amount)
+            else:
+                sub_star_balance(user_data, amount)
 
 
-def _add_balance(user_data: dict, currency: str, amount: float) -> None:
+def _add_balance(user_data: dict, currency: str, amount: float, balance_mode: str = 'main', bet_amount: float = 0.0) -> None:
     try:
         amount = float(amount)
     except (ValueError, TypeError):
@@ -2335,11 +2425,45 @@ def _add_balance(user_data: dict, currency: str, amount: float) -> None:
         _error(400, 'Сумма пополнения должна быть неотрицательным числом')
     if amount == 0:
         return
+    mode = 'bonus' if balance_mode == 'bonus' else 'main'
     with _BALANCE_LOCK:
-        if currency == 'ton':
-            add_ton_balance(user_data, amount)
+        if mode == 'bonus':
+            precision = 4 if currency == 'ton' else 2
+            current_bonus = get_numeric_bonus_ton(user_data) if currency == 'ton' else get_numeric_bonus_stars(user_data)
+            cap_key = 'bonus_ton_cap' if currency == 'ton' else 'bonus_stars_cap'
+            wager_key = 'bonus_ton_wager_left' if currency == 'ton' else 'bonus_stars_wager_left'
+            if cap_key not in user_data and current_bonus > 0:
+                user_data[cap_key] = current_bonus
+            wager_left = float(user_data.get(wager_key, 0) or 0)
+            profit = max(0.0, round(amount - float(bet_amount or 0), precision))
+            if profit > 0 and wager_left > 0:
+                wager_left = max(0.0, round(wager_left - profit, precision))
+                user_data[wager_key] = wager_left
+            if wager_left > 0:
+                if currency == 'ton':
+                    add_bonus_ton_balance(user_data, amount, update_cap=False, add_wager=False)
+                else:
+                    add_bonus_star_balance(user_data, amount, update_cap=False, add_wager=False)
+            else:
+                cap = float(user_data.get(cap_key, 0) or 0)
+                room = max(0.0, round(cap - current_bonus, precision))
+                to_bonus = min(amount, room)
+                to_main = round(amount - to_bonus, precision)
+                if to_bonus > 0:
+                    if currency == 'ton':
+                        add_bonus_ton_balance(user_data, to_bonus, update_cap=False, add_wager=False)
+                    else:
+                        add_bonus_star_balance(user_data, to_bonus, update_cap=False, add_wager=False)
+                if to_main > 0:
+                    if currency == 'ton':
+                        add_ton_balance(user_data, to_main)
+                    else:
+                        add_star_balance(user_data, to_main)
         else:
-            add_star_balance(user_data, amount)
+            if currency == 'ton':
+                add_ton_balance(user_data, amount)
+            else:
+                add_star_balance(user_data, amount)
 
 
 def _roulette_multiplier(color: str) -> float:
@@ -2413,17 +2537,17 @@ def _choose_racket_outcome() -> dict:
     return CASINO_RACKET_OUTCOMES[-1]
 
 
-def _open_casino_case(user_data: dict, tier: str) -> dict:
+def _open_casino_case(user_data: dict, tier: str, balance_mode: str = 'main') -> dict:
     config = CASE_SETTINGS.get(tier)
     if not config:
         _error(400, 'Неверный тип кейса')
-    _sub_balance_checked(user_data, 'stars', float(config['cost']))
+    _sub_balance_checked(user_data, 'stars', float(config['cost']), balance_mode=balance_mode)
     reward = _select_case_reward(
         int(config['min_reward']),
         int(config['max_reward']),
         _get_game_rtp_factor('cases'),
     )
-    _add_balance(user_data, 'stars', reward)
+    _add_balance(user_data, 'stars', reward, balance_mode=balance_mode, bet_amount=float(config['cost']))
     casino = user_data.setdefault('casino', _default_casino_data())
     casino['cases'][tier] = int(casino['cases'].get(tier, 0) or 0) + 1
     casino['last_case'] = {
@@ -2491,17 +2615,17 @@ def _pick_weighted_reward(pool: list[dict]) -> dict:
     return weighted[-1]
 
 
-def _open_special_case(user_data: dict, tier: str) -> dict:
+def _open_special_case(user_data: dict, tier: str, balance_mode: str = 'main') -> dict:
     config = SPECIAL_CASES_CONFIG.get(tier)
     if not config:
         _error(400, 'Неверный тип кейса')
 
-    _sub_balance_checked(user_data, 'stars', float(config['cost']))
+    _sub_balance_checked(user_data, 'stars', float(config['cost']), balance_mode=balance_mode)
     pool = _build_special_case_pool(config['drop_table'], _get_game_rtp_percent(tier), float(config['cost']), tier=tier)
     reward = _pick_weighted_reward(pool)
 
     if reward.get('kind') == 'stars':
-        _add_balance(user_data, 'stars', float(reward.get('value', 0) or 0))
+        _add_balance(user_data, 'stars', float(reward.get('value', 0) or 0), balance_mode=balance_mode, bet_amount=float(config['cost']))
     else:
         reward_val = int(reward.get('value', 0) or 0)
         inventory = user_data.setdefault('miniapp_inventory', [])
@@ -2569,15 +2693,15 @@ def _pick_case150_reward_by_rtp() -> dict:
     return picked
 
 
-def _open_case150(user_data: dict) -> dict:
+def _open_case150(user_data: dict, balance_mode: str = 'main') -> dict:
     config = CASE_SETTINGS.get('case150') or {'label': 'Летний кейс (150⭐️)', 'cost': 150}
-    _sub_balance_checked(user_data, 'stars', float(config.get('cost', 150)))
+    _sub_balance_checked(user_data, 'stars', float(config.get('cost', 150)), balance_mode=balance_mode)
     reward = _pick_case150_reward_by_rtp()
 
     reward_value = int(reward.get('value', reward.get('reward_value', 0) or 0))
 
     if reward.get('kind') == 'stars':
-        _add_balance(user_data, 'stars', float(reward_value))
+        _add_balance(user_data, 'stars', float(reward_value), balance_mode=balance_mode, bet_amount=float(config.get('cost', 150)))
     else:
         inventory = user_data.setdefault('miniapp_inventory', [])
         inventory.insert(0, {
@@ -2719,8 +2843,12 @@ def admin_dashboard(request: Request, init_data: str | None = None):
         'settings': get_managed_settings(),
         'prices': {
             'star_packages': get_star_packages(),
+            'star_packages_ton': get_star_packages_ton(),
             'star_rates': [{'min': mn, 'max': mx, 'rate': rate} for mn, mx, rate in get_star_rates()],
             'premium_prices': get_premium_prices(),
+            'premium_prices_ton': get_premium_prices_ton(),
+            'ton_rate': get_ton_rate(),
+            'bonus_wager_x': get_bonus_wager_x(),
             'nft_gift_prices': _get_nft_manual_prices(),
             'nft_gift_images': _get_nft_manual_images(),
             'nft_case_chances': _get_nft_case_chances(),
@@ -2778,6 +2906,56 @@ def admin_update_premium_prices(payload: AdminPremiumPricesIn):
     parsed = _parse_premium_prices_payload(payload.prices)
     update_premium_prices(parsed)
     return {'ok': True, 'premium_prices': get_premium_prices()}
+
+
+@app.post('/api/admin/prices/ton-rate')
+def admin_update_ton_rate(payload: AdminTonRateIn):
+    _require_admin(payload.init_data)
+    try:
+        rate = float(payload.ton_rate)
+    except Exception:
+        _error(400, 'Некорректный курс TON')
+    if rate <= 0:
+        _error(400, 'Курс TON должен быть больше 0')
+    update_ton_rate(rate)
+    return {'ok': True, 'ton_rate': get_ton_rate()}
+
+
+@app.post('/api/admin/prices/bonus-wager')
+def admin_update_bonus_wager(payload: AdminBonusWagerIn):
+    _require_admin(payload.init_data)
+    try:
+        wager_x = float(payload.bonus_wager_x)
+    except Exception:
+        _error(400, 'Некорректное значение вейджера')
+    if not math.isfinite(wager_x) or wager_x < 0 or wager_x > 100:
+        _error(400, 'Вейджер должен быть от 0 до 100')
+    update_bonus_wager_x(wager_x)
+    return {'ok': True, 'bonus_wager_x': get_bonus_wager_x()}
+
+
+@app.post('/api/admin/prices/star-packages-ton')
+def admin_update_star_packages_ton(payload: AdminStarPackagesTonIn):
+    _require_admin(payload.init_data)
+    if payload.auto or not payload.packages:
+        update_star_packages_ton({})
+    else:
+        parsed = _parse_star_packages_payload(payload.packages)
+        update_star_packages_ton(parsed)
+    return {'ok': True, 'star_packages_ton': get_star_packages_ton()}
+
+
+@app.post('/api/admin/prices/premium-ton')
+def admin_update_premium_prices_ton(payload: AdminPremiumPricesTonIn):
+    _require_admin(payload.init_data)
+    if payload.auto or not payload.prices:
+        update_premium_prices_ton({})
+    else:
+        parsed = _parse_premium_prices_payload(payload.prices)
+        if any(v <= 0 for v in parsed.values()):
+            _error(400, 'Цены Premium в TON должны быть больше 0')
+        update_premium_prices_ton(parsed)
+    return {'ok': True, 'premium_prices_ton': get_premium_prices_ton()}
 
 
 @app.post('/api/admin/prices/nft')
@@ -2992,17 +3170,28 @@ def admin_update_coin_settings(payload: CoinSettingsIn):
 def admin_create_promocode(request: Request, payload: AdminPromoCreateIn):
     token = _extract_init_data(request, payload.init_data)
     tg_user, _ = _require_admin(token, request=request)
-    code = (payload.code or '').strip().lower()
+    code = (payload.code or '').strip().upper()
     if len(code) < 2 or len(code) > 32:
         _error(400, 'Длина промокода должна быть от 2 до 32 символов')
 
-    amount_stars = int(payload.amount_stars)
-    if amount_stars <= 0 or amount_stars > 1000:
-        _error(400, 'Сумма промокода должна быть от 1 до 1000 Stars')
+    currency = 'ton' if payload.currency == 'ton' else 'stars'
+    balance_target = 'main' if payload.balance_target == 'main' else 'bonus'
+    raw_amount = payload.amount if payload.amount is not None else payload.amount_stars
+    if raw_amount is None:
+        _error(400, 'Укажите сумму промокода')
+
+    if currency == 'ton':
+        amount_val = round(float(raw_amount), 4)
+        if not math.isfinite(amount_val) or amount_val <= 0 or amount_val > 1000:
+            _error(400, 'Сумма промокода должна быть от 0.0001 до 1000 TON')
+    else:
+        amount_val = int(raw_amount)
+        if amount_val <= 0 or amount_val > 10000:
+            _error(400, 'Сумма промокода должна быть от 1 до 10000 Stars')
 
     max_uses = int(payload.max_uses)
-    if max_uses <= 0 or max_uses > 100:
-        _error(400, 'Количество активаций должно быть от 1 до 100')
+    if max_uses <= 0 or max_uses > 1000:
+        _error(400, 'Количество активаций должно быть от 1 до 1000')
 
     db.refresh()
     if any(str(item.get('code', '')).strip().lower() == code for item in db.promocodes):
@@ -3012,7 +3201,10 @@ def admin_create_promocode(request: Request, payload: AdminPromoCreateIn):
         'code': code,
         'max_uses': max_uses,
         'used_count': 0,
-        'amount_stars': amount_stars,
+        'amount_stars': int(amount_val) if currency == 'stars' else 0,
+        'amount_ton': float(amount_val) if currency == 'ton' else 0.0,
+        'currency': currency,
+        'balance_target': balance_target,
         'used_by': [],
         'active': True,
         'created_by': int(tg_user.id),
@@ -3030,7 +3222,9 @@ def admin_create_promocode(request: Request, payload: AdminPromoCreateIn):
             'action': 'create_promocode',
             'admin_id': tg_user.id,
             'code': code,
-            'amount_stars': amount_stars,
+            'currency': currency,
+            'balance_target': balance_target,
+            'amount': amount_val,
             'max_uses': max_uses,
             'date': datetime.now().isoformat(),
         })
@@ -3085,6 +3279,10 @@ def admin_track_user(request: Request, identifier: str, init_data: str | None = 
         'total_stars': float(user_data.get('total_stars', 0) or 0),
         'balance_stars': float(user_data.get('balance_stars', 0) or 0),
         'balance_ton': float(user_data.get('balance_ton', 0) or 0),
+        'bonus_stars': float(user_data.get('bonus_stars', 0) or 0),
+        'bonus_ton': float(user_data.get('bonus_ton', 0) or 0),
+        'bonus_stars_wager_left': float(user_data.get('bonus_stars_wager_left', 0) or 0),
+        'bonus_ton_wager_left': float(user_data.get('bonus_ton_wager_left', 0) or 0),
         'registration_date': user_data.get('registration_date'),
         'last_active': user_data.get('last_active'),
         'games': user_data.get('games', {}),
@@ -3197,14 +3395,30 @@ def admin_adjust_user_balance(payload: AdminBalanceAdjustmentIn):
     amount = _as_float(payload.amount)
     if amount is None or amount == 0 or round(amount, 4) != amount:
         _error(400, 'Введите ненулевую сумму не более чем с четырьмя знаками после запятой')
-    field = 'balance_stars' if payload.currency == 'stars' else 'balance_ton'
+    balance_target = 'bonus' if payload.balance_target == 'bonus' else 'main'
+    if balance_target == 'bonus':
+        field = 'bonus_stars' if payload.currency == 'stars' else 'bonus_ton'
+    else:
+        field = 'balance_stars' if payload.currency == 'stars' else 'balance_ton'
     with _BALANCE_LOCK:
         before = _as_float(user_data.get(field, 0)) or 0.0
         after = round(before + amount, 4)
         if after < 0:
             _error(400, 'На балансе недостаточно средств для такого списания')
 
-        user_data[field] = after
+        if balance_target == 'bonus':
+            if amount > 0:
+                if payload.currency == 'stars':
+                    add_bonus_star_balance(user_data, amount)
+                else:
+                    add_bonus_ton_balance(user_data, amount)
+            else:
+                if payload.currency == 'stars':
+                    sub_bonus_star_balance(user_data, abs(amount))
+                else:
+                    sub_bonus_ton_balance(user_data, abs(amount))
+        else:
+            user_data[field] = after
         db.save_data()
     after = float(db.users[str(int(payload.user_id))].get(field, 0) or 0)
     audit_path = BASE_DIR / 'data' / 'admin_balance_audit.json'
@@ -3562,15 +3776,26 @@ def admin_get_transaction_proof(transaction_id: int, init_data: str = 'desktop')
 
 
 def _refund_held_transaction(transaction: dict, user_data: dict | None = None) -> None:
-    if not transaction.get('held_at_creation'):
-        return
     user_id = int(transaction.get('user_id', 0) or 0)
     if user_data is None:
         user_data = db.users.get(str(user_id))
     if not isinstance(user_data, dict):
         return
+    ton_debited = float(transaction.get('ton_debited', 0) or 0)
+    if ton_debited > 0:
+        add_ton_balance(user_data, ton_debited)
+        transaction['ton_debited'] = 0
+        transaction['held_at_creation'] = False
+        return
+    if not transaction.get('held_at_creation'):
+        return
     ttype = transaction.get('type')
-    if ttype == 'withdraw':
+    if ttype in {'stars', 'premium'}:
+        ton_amount = float(transaction.get('ton_amount', 0) or 0)
+        if ton_amount > 0:
+            add_ton_balance(user_data, ton_amount)
+            transaction['held_at_creation'] = False
+    elif ttype == 'withdraw':
         stars = int(transaction.get('stars', 0) or 0)
         if stars > 0:
             add_star_balance(user_data, stars)
@@ -3834,7 +4059,8 @@ def admin_delete_promocode(payload: AdminPromocodeDeleteIn, init_data: str | Non
     _require_admin(payload.init_data or init_data)
     db.refresh()
     initial_len = len(db.promocodes)
-    db.promocodes = [p for p in db.promocodes if p.get('code') != payload.code]
+    target_code = (payload.code or '').strip().upper()
+    db.promocodes = [p for p in db.promocodes if str(p.get('code', '')).strip().upper() != target_code]
     if len(db.promocodes) < initial_len:
         db.save_data()
     return {'ok': True}
@@ -4072,6 +4298,144 @@ def get_tournament_details_endpoint(request: Request, tournament_id: str, init_d
     return result
 
 
+@app.post('/api/tournaments/create')
+def user_create_tournament_endpoint(payload: UserTournamentCreateIn):
+    tg_user, user_data = _require_user(payload.init_data, allow_demo=False)
+    title = (payload.title or '').strip()
+    if not title:
+        _error(400, 'Название турнира не может быть пустым')
+
+    from utils.tournaments import parse_datetime_flexible
+    start_dt = parse_datetime_flexible(payload.start_time) or datetime.now()
+    end_dt = parse_datetime_flexible(payload.end_time)
+    if end_dt is not None:
+        if end_dt <= start_dt:
+            _error(400, 'Дата окончания должна быть позже даты начала')
+        if end_dt <= datetime.now():
+            _error(400, 'Дата окончания не может быть в прошлом')
+
+    raw_prizes = list(payload.prizes or [])
+    if not raw_prizes and float(payload.prize_pool or 0) > 0:
+        pool = round(float(payload.prize_pool), 2)
+        raw_prizes = [
+            {'place': 1, 'prize_type': 'stars', 'reward': round(pool * 0.5, 2)},
+            {'place': 2, 'prize_type': 'stars', 'reward': round(pool * 0.3, 2)},
+            {'place': 3, 'prize_type': 'stars', 'reward': round(pool * 0.2, 2)},
+        ]
+
+    with _BALANCE_LOCK:
+        db.refresh()
+        user_data = register_user_if_needed(tg_user.id, tg_user.username)
+        inventory = user_data.get('miniapp_inventory')
+        if not isinstance(inventory, list):
+            inventory = []
+            user_data['miniapp_inventory'] = inventory
+
+        normalized_prizes: list[dict] = []
+        total_stars_bank = 0.0
+        selected_gift_ids: list[str] = []
+        escrow_gifts: list[dict] = []
+
+        for item in raw_prizes:
+            if not isinstance(item, dict):
+                continue
+            place = int(item.get('place', 0) or 0)
+            if place not in {1, 2, 3}:
+                continue
+            prize_type = str(item.get('prize_type', 'stars')).strip().lower()
+            if prize_type == 'nft':
+                gift_id = str(item.get('gift_id') or '').strip()
+                if not gift_id:
+                    _error(400, f'Выберите подарок из инвентаря для {place} места')
+                if gift_id in selected_gift_ids:
+                    _error(400, 'Один и тот же подарок нельзя выбрать для нескольких мест')
+                inv_item = next(
+                    (
+                        g for g in inventory
+                        if isinstance(g, dict) and str(g.get('id') or '') == gift_id and g.get('kind') == 'gift'
+                    ),
+                    None,
+                )
+                if not inv_item:
+                    _error(400, 'Подарок не найден в вашем инвентаре')
+                selected_gift_ids.append(gift_id)
+                escrow_gifts.append(deepcopy(inv_item))
+                normalized_prizes.append({
+                    'place': place,
+                    'prize_type': 'nft',
+                    'nft_model': inv_item.get('model') or '',
+                    'nft_name': inv_item.get('label') or inv_item.get('name') or inv_item.get('model') or 'Подарок',
+                    'nft_image': inv_item.get('image') or '',
+                    'nft_value': int(inv_item.get('value') or 0),
+                    'source_gift_id': gift_id,
+                })
+            else:
+                reward = round(float(item.get('reward', 0) or 0), 2)
+                if reward > 0:
+                    total_stars_bank = round(total_stars_bank + reward, 2)
+                    normalized_prizes.append({
+                        'place': place,
+                        'prize_type': 'stars',
+                        'reward': reward,
+                    })
+
+        if not normalized_prizes:
+            _error(400, 'Укажите хотя бы один приз (звёзды или подарок из инвентаря)')
+
+        if total_stars_bank > 0:
+            current_stars = get_numeric_balance(user_data)
+            if current_stars < total_stars_bank:
+                _error(400, 'пополните баланс')
+            sub_star_balance(user_data, total_stars_bank)
+
+        if selected_gift_ids:
+            selected_set = set(selected_gift_ids)
+            user_data['miniapp_inventory'] = [
+                g for g in inventory
+                if not isinstance(g, dict) or str(g.get('id') or '') not in selected_set
+            ]
+
+        tournament = create_tournament(
+            title=title,
+            description=payload.description,
+            metric=payload.metric,
+            games=payload.games,
+            start_time=payload.start_time,
+            end_time=payload.end_time,
+            prize_pool=total_stars_bank,
+            prizes=normalized_prizes,
+            min_threshold=payload.min_threshold,
+            created_by=tg_user.id,
+            is_user_created=True,
+            escrow_stars=total_stars_bank,
+            escrow_gifts=escrow_gifts,
+        )
+        db.save_data()
+
+    return {
+        'ok': True,
+        'tournament': tournament,
+        'profile': _serialize_profile(tg_user.id),
+        'inventory': _serialize_inventory(user_data, tg_user.id),
+    }
+
+
+@app.post('/api/tournaments/distribute-prizes')
+def user_distribute_prizes_endpoint(payload: AdminTournamentActionIn):
+    tg_user, _ = _require_user(payload.init_data or '', allow_demo=False)
+    db.refresh()
+    t = next((item for item in db.tournaments if str(item.get('id')) == str(payload.tournament_id)), None)
+    if not t:
+        _error(404, 'Турнир не найден')
+    is_admin = int(tg_user.id) in set(int(x) for x in ADMIN_IDS)
+    if not is_admin and int(t.get('created_by') or 0) != int(tg_user.id):
+        _error(403, 'Вы можете выдавать призы только для своих турниров')
+    res = distribute_tournament_prizes(payload.tournament_id)
+    if not res.get('ok'):
+        _error(400, res.get('error', 'Ошибка при начислении призов'))
+    return res
+
+
 @app.get('/api/admin/tournaments')
 def admin_get_tournaments_endpoint(request: Request, init_data: str | None = None):
     token = _extract_init_data(request, init_data)
@@ -4131,6 +4495,23 @@ def admin_distribute_prizes_endpoint(payload: AdminTournamentActionIn):
 @app.post('/api/admin/tournaments/delete')
 def admin_delete_tournament_endpoint(payload: AdminTournamentActionIn):
     _require_admin(payload.init_data)
+    db.refresh()
+    t = next((item for item in db.tournaments if str(item.get('id')) == str(payload.tournament_id)), None)
+    if t and t.get('is_user_created') and not t.get('prizes_distributed'):
+        creator_id = str(t.get('created_by') or '')
+        creator_data = db.users.get(creator_id)
+        if isinstance(creator_data, dict):
+            escrow_stars = float(t.get('escrow_stars', 0) or 0)
+            if escrow_stars > 0:
+                add_star_balance(creator_data, escrow_stars)
+            escrow_gifts = t.get('escrow_gifts') or []
+            if isinstance(escrow_gifts, list) and escrow_gifts:
+                inv = creator_data.setdefault('miniapp_inventory', [])
+                if isinstance(inv, list):
+                    existing_ids = {str(g.get('id') or '') for g in inv if isinstance(g, dict)}
+                    for gift in escrow_gifts:
+                        if isinstance(gift, dict) and str(gift.get('id') or '') not in existing_ids:
+                            inv.insert(0, gift)
     res = delete_tournament(payload.tournament_id)
     if not res.get('ok'):
         _error(404, res.get('error', 'Не удалось удалить турнир'))
@@ -4145,7 +4526,7 @@ def play_roulette(payload: RouletteSpinIn):
     limit_max = ROULETTE_MAX_BET
     if amount < limit_min or amount > limit_max:
         _error(400, f'Ставка должна быть от {format_stars(limit_min)} до {format_stars(limit_max)}')
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
 
     result = _roll_roulette_color()
     win = payload.color == result
@@ -4156,7 +4537,7 @@ def play_roulette(payload: RouletteSpinIn):
         win = False
     payout = round(amount * _roulette_multiplier(payload.color), 4 if payload.currency == 'ton' else 1) if win else 0
     if payout:
-        _add_balance(user_data, payload.currency, payout)
+        _add_balance(user_data, payload.currency, payout, balance_mode=payload.balance_mode, bet_amount=amount)
 
     user_stats = _get_user_roulette_stats(user_data)
     global_stats = _get_global_roulette_stats()
@@ -4195,11 +4576,12 @@ def start_mines(payload: MinesStartIn):
         _error(400, f'Ставка должна быть от {format_stars(min_bet)} до {format_stars(MAX_BET)}')
     if user_data.get('miniapp_mines'):
         _error(409, 'У вас уже есть активная игра в мины')
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
     user_data['miniapp_mines'] = {
         'board': _generate_mines_board(),
         'bet': amount,
         'currency': payload.currency,
+        'balance_mode': payload.balance_mode,
         'revealed': [],
         'safe_clicks': 0,
         'started_at': datetime.now().strftime('%d.%m.%Y %H:%M'),
@@ -4273,7 +4655,7 @@ def cashout_mines(init_data: str = Form(...)):
     base_multiplier = MINES_MULTIPLIERS[min(safe_clicks - 1, len(MINES_MULTIPLIERS) - 1)]
     multiplier = base_multiplier
     payout = round(float(session['bet']) * float(multiplier), 4 if session['currency'] == 'ton' else 1)
-    _add_balance(user_data, session['currency'], payout)
+    _add_balance(user_data, session['currency'], payout, balance_mode=session.get('balance_mode', 'main'), bet_amount=float(session['bet']))
 
     user_stats = _get_user_mines_stats(user_data)
     global_stats = _get_global_mines_stats()
@@ -4305,7 +4687,7 @@ def play_coin(payload: CoinPlayIn):
         min_bet = max(min_bet, TON_MIN_BET)
     if amount < min_bet or amount > max_bet:
         _error(400, f'Ставка должна быть от {format_stars(min_bet)} до {format_stars(max_bet)}')
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
 
     odds = coin_settings.get('odds', {'eagle': 45.0, 'tails': 45.0, 'edge': 10.0})
     weights = {k: float(v or 0) for k, v in odds.items()}
@@ -4327,7 +4709,7 @@ def play_coin(payload: CoinPlayIn):
     multipliers = coin_settings.get('multipliers', {'eagle': 2.0, 'tails': 2.0, 'edge': 5.0})
     payout = round(amount * float(multipliers.get(result, 0) or 0), 4 if payload.currency == 'ton' else 1) if win else 0
     if payout:
-        _add_balance(user_data, payload.currency, payout)
+        _add_balance(user_data, payload.currency, payout, balance_mode=payload.balance_mode, bet_amount=amount)
 
     user_stats = _get_user_game_stats(user_data, 'coin')
     global_stats = _get_global_game_stats('coin')
@@ -4385,7 +4767,7 @@ def play_crash(request: Request, payload: CrashPlayIn):
     if user_data.get('miniapp_crash'):
         _error(409, 'У вас уже есть активный раунд Crash')
 
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
     auto_cashout = payload.auto_cashout
     if auto_cashout is None:
         crash_point = _simulate_crash_point()
@@ -4394,6 +4776,7 @@ def play_crash(request: Request, payload: CrashPlayIn):
         user_data['miniapp_crash'] = {
             'bet': amount,
             'currency': payload.currency,
+            'balance_mode': payload.balance_mode,
             'crash_point': crash_point,
             'started_at': datetime.now().strftime('%d.%m.%Y %H:%M'),
             'started_at_ts': started_at_ts,
@@ -4414,7 +4797,7 @@ def play_crash(request: Request, payload: CrashPlayIn):
     won = auto_cashout <= crash_point
     payout = round(amount * auto_cashout, 4 if payload.currency == 'ton' else 1) if won else 0
     if payout:
-        _add_balance(user_data, payload.currency, payout)
+        _add_balance(user_data, payload.currency, payout, balance_mode=payload.balance_mode, bet_amount=amount)
 
     user_stats = _get_user_crash_stats(user_data)
     global_stats = _get_global_crash_stats()
@@ -4469,7 +4852,7 @@ def cashout_crash(request: Request, payload: CrashCashoutIn):
     won = cashout_x <= crash_point
     payout = round(amount * cashout_x, 4 if currency == 'ton' else 1) if won else 0
     if payout:
-        _add_balance(user_data, currency, payout)
+        _add_balance(user_data, currency, payout, balance_mode=session.get('balance_mode', 'main'), bet_amount=amount)
 
     user_stats = _get_user_crash_stats(user_data)
     global_stats = _get_global_crash_stats()
@@ -4497,6 +4880,44 @@ def cashout_crash(request: Request, payload: CrashCashoutIn):
         'cashout_x': cashout_x,
         'crash_point': crash_point,
         'payout': payout,
+        'profile': _serialize_profile_from_user(user_data),
+        'games': _serialize_game_hub_from_user(user_data),
+    }
+
+
+@app.post('/api/games/crash/tick')
+def tick_crash(request: Request, payload: CrashTickIn):
+    token = _extract_init_data(request, payload.init_data)
+    tg_user, user_data = _require_user(token, allow_demo=False)
+    session = user_data.get('miniapp_crash')
+    if not session:
+        return {'ok': True, 'crashed': False, 'active': False}
+
+    crash_point = float(session.get('crash_point', 0) or 0)
+    current_x = round(float(payload.current_x), 2)
+    if current_x <= crash_point:
+        return {'ok': True, 'crashed': False, 'active': True}
+
+    amount = float(session.get('bet', 0) or 0)
+    currency = session.get('currency')
+    user_stats = _get_user_crash_stats(user_data)
+    global_stats = _get_global_crash_stats()
+    user_stats['games_played'] += 1
+    user_stats['total_bet'] += amount
+    user_stats['losses'] += 1
+    global_stats['games_played'] += 1
+    global_stats['total_bet'] += amount
+    global_stats['losses'] += 1
+    global_stats['last_round_number'] = int(global_stats.get('last_round_number', 0) or 0) + 1
+    global_stats['net_profit'] = round(float(global_stats['total_bet']) - float(global_stats['total_paid_out']), 2)
+    user_data['miniapp_crash'] = None
+    record_game_event(tg_user.id, 'crash', amount, 0, currency, won=False)
+    db.save_data()
+    return {
+        'ok': True,
+        'crashed': True,
+        'active': False,
+        'crash_point': crash_point,
         'profile': _serialize_profile_from_user(user_data),
         'games': _serialize_game_hub_from_user(user_data),
     }
@@ -4556,11 +4977,11 @@ def play_casino_racket(payload: CasinoRacketIn):
     amount = round(float(payload.amount), 1 if payload.currency == 'stars' else 4)
     if amount <= 0:
         _error(400, 'Ставка должна быть больше нуля')
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
     outcome = _choose_racket_outcome()
     payout = round(amount * float(outcome['multiplier']), 4 if payload.currency == 'ton' else 1) if outcome['multiplier'] > 0 else 0
     if payout > 0:
-        _add_balance(user_data, payload.currency, payout)
+        _add_balance(user_data, payload.currency, payout, balance_mode=payload.balance_mode, bet_amount=amount)
     casino = user_data.setdefault('casino', _default_casino_data())
     casino['racket']['played'] = int(casino['racket'].get('played', 0) or 0) + 1
     casino['racket']['total_bet'] = round(float(casino['racket'].get('total_bet', 0) or 0) + amount, 4 if payload.currency == 'ton' else 1)
@@ -4582,11 +5003,11 @@ def play_casino_racket(payload: CasinoRacketIn):
 def open_casino_case(payload: CasinoCaseOpenIn):
     tg_user, user_data = _require_user(payload.init_data)
     if payload.tier == 'case150':
-        last_case = _open_case150(user_data)
+        last_case = _open_case150(user_data, balance_mode=payload.balance_mode)
     elif payload.tier in SPECIAL_CASES_CONFIG:
-        last_case = _open_special_case(user_data, payload.tier)
+        last_case = _open_special_case(user_data, payload.tier, balance_mode=payload.balance_mode)
     else:
-        last_case = _open_casino_case(user_data, payload.tier)
+        last_case = _open_casino_case(user_data, payload.tier, balance_mode=payload.balance_mode)
     case_cost = float(last_case.get('cost', 0) or SPECIAL_CASES_CONFIG.get(payload.tier, {}).get('cost', 0) or CASE_SETTINGS.get(payload.tier, {}).get('cost', 0) or (150 if payload.tier == 'case150' else 0))
     case_reward = float(last_case.get('reward', 0) or last_case.get('value', 0) or 0)
     record_game_event(tg_user.id, 'cases', case_cost, case_reward, 'stars', won=case_reward > case_cost)
@@ -4624,13 +5045,19 @@ def apply_promo(request: Request, payload: PromoIn):
     if not code:
         _error(400, 'Промокод пустой')
 
+    db.refresh()
     promo = next((p for p in db.promocodes if str(p.get('code', '')).strip().upper() == code and p.get('active', True)), None)
     if not promo:
         _error(404, 'Промокод не найден или уже выключен')
 
     used_by = promo.setdefault('used_by', [])
     max_uses = int(promo.get('max_uses', 0) or 0)
-    amount = int(promo.get('amount_stars', 0) or 0)
+    currency = str(promo.get('currency') or 'stars').lower()
+    balance_target = str(promo.get('balance_target') or 'main').lower()
+    if currency == 'ton':
+        amount = float(promo.get('amount_ton', promo.get('amount', 0)) or 0)
+    else:
+        amount = float(promo.get('amount_stars', promo.get('amount', 0)) or 0)
 
     if tg_user.id in used_by:
         _error(409, 'Вы уже использовали этот промокод')
@@ -4639,13 +5066,31 @@ def apply_promo(request: Request, payload: PromoIn):
         db.save_data()
         _error(409, 'У промокода закончились активации')
 
-    add_star_balance(user_data, amount)
+    if currency == 'ton':
+        if balance_target == 'bonus':
+            add_bonus_ton_balance(user_data, amount)
+        else:
+            add_ton_balance(user_data, amount)
+    else:
+        if balance_target == 'bonus':
+            add_bonus_star_balance(user_data, amount)
+        else:
+            add_star_balance(user_data, amount)
+
     promo['used_count'] = int(promo.get('used_count', 0) or 0) + 1
     used_by.append(tg_user.id)
     if int(promo['used_count']) >= max_uses:
         promo['active'] = False
     db.save_data()
-    return {'ok': True, 'credited_stars': amount, 'profile': _serialize_profile(tg_user.id)}
+    return {
+        'ok': True,
+        'credited_stars': amount if currency == 'stars' else 0,
+        'credited_ton': amount if currency == 'ton' else 0,
+        'amount': amount,
+        'currency': currency,
+        'balance_target': balance_target,
+        'profile': _serialize_profile(tg_user.id),
+    }
 
 
 @app.post('/api/orders/stars/preview')
@@ -4665,7 +5110,7 @@ def create_stars_order(request: Request, payload: StarsOrderIn):
     target_username = (payload.target_username or '').strip().lstrip('@') or None
 
     if payload.payment_method == 'ton_balance':
-        ton_amount = _ton_amount_for_uah(price)
+        ton_amount = get_star_price_ton(int(payload.stars))
         if get_numeric_ton_balance(user_data) < ton_amount:
             _error(400, 'Недостаточно TON на балансе')
         sub_ton_balance(user_data, ton_amount)
@@ -4711,6 +5156,7 @@ def create_stars_order(request: Request, payload: StarsOrderIn):
             return {
                 'ok': True,
                 'instant': False,
+                'upload_required': False,
                 'message': f'Заказ для @{target_username} создан и передан на проверку администратору.',
                 'profile': _serialize_profile(tg_user.id),
                 'transactions': _recent_transactions(tg_user.id),
@@ -4770,7 +5216,7 @@ def create_premium_order(payload: PremiumOrderIn):
     target_username = (payload.target_username or '').strip().lstrip('@') or None
 
     if payload.payment_method == 'ton_balance':
-        ton_amount = _ton_amount_for_uah(price)
+        ton_amount = get_premium_price_ton(int(payload.months))
         if get_numeric_ton_balance(user_data) < ton_amount:
             _error(400, 'Недостаточно TON на балансе')
         sub_ton_balance(user_data, ton_amount)
@@ -4779,16 +5225,16 @@ def create_premium_order(payload: PremiumOrderIn):
             'user_id': tg_user.id,
             'months': payload.months,
             'amount': price,
+            'ton_amount': ton_amount,
             'payment_method': 'ton_balance',
             'target_username': target_username,
-            'status': 'confirmed',
-            'referral_rewarded': True,
+            'status': 'pending',
+            'held_at_creation': True,
+            'referral_rewarded': False,
         })
         db.save_data()
-        reward_referrer_for_purchase(tg_user.id, 'premium', months=payload.months)
-        db.save_data()
         message = (
-            f'Premium на {payload.months} мес. оплачен с TON баланса. '
+            f'Заявка #{transaction["id"]} на Premium ({payload.months} мес.) оплачена с TON баланса и передана администратору. '
             + (f'Свяжитесь с {PREMIUM_SELLER_USERNAME}.' if payload.months == 1 else 'Ожидайте выдачу.')
         )
         try:
@@ -4802,14 +5248,17 @@ def create_premium_order(payload: PremiumOrderIn):
                     f"👤 @{safe_user}\n"
                     f"📅 Срок: {payload.months} мес.\n"
                     f"🎯 Для: {safe_target}\n"
+                    f"💠 Списано: {format_stars(ton_amount)} TON\n"
                     f"💠 Оплата: TON баланс"
                 ),
+                reply_markup=_admin_payment_keyboard(transaction['id']),
             )
         except Exception:
             pass
         return {
             'ok': True,
-            'instant': True,
+            'instant': False,
+            'upload_required': False,
             'message': message,
             'profile': _serialize_profile(tg_user.id),
             'transactions': _recent_transactions(tg_user.id),
@@ -4920,6 +5369,9 @@ def create_withdraw_request(payload: WithdrawIn):
             transaction = _create_transaction({'type': 'withdraw', 'user_id': tg_user.id, 'stars': amount, 'status': 'pending', 'held_at_creation': True})
             caption = f"💸 Новая заявка на вывод #{transaction['id']}\n\n👤 ID: {tg_user.id}\n👤 @{_username(tg_user.username)}\n⭐️ К выводу: {amount}"
         else:
+            ton_address = (payload.ton_address or '').strip()
+            if len(ton_address) < 20 or len(ton_address) > 128 or any(ch.isspace() for ch in ton_address):
+                _error(400, 'Укажите корректный адрес TON-кошелька (от 20 символов, без пробелов)')
             try:
                 amount = round(float(payload.amount), 4)
             except (ValueError, TypeError):
@@ -4929,15 +5381,34 @@ def create_withdraw_request(payload: WithdrawIn):
             if amount > get_numeric_ton_balance(user_data):
                 _error(400, 'Недостаточно TON на балансе')
             sub_ton_balance(user_data, amount)
-            transaction = _create_transaction({'type': 'withdraw_ton', 'user_id': tg_user.id, 'ton_amount': amount, 'status': 'pending', 'held_at_creation': True})
-            caption = f"↘️ Новая заявка на вывод TON #{transaction['id']}\n\n👤 ID: {tg_user.id}\n👤 @{_username(tg_user.username)}\n💠 К выводу: {format_stars(amount)} TON"
+            transaction = _create_transaction({
+                'type': 'withdraw_ton',
+                'user_id': tg_user.id,
+                'ton_amount': amount,
+                'ton_address': ton_address,
+                'status': 'pending',
+                'held_at_creation': True,
+            })
+            safe_address = html.escape(ton_address, quote=False)
+            caption = (
+                f"↘️ Новая заявка на вывод TON #{transaction['id']}\n\n"
+                f"👤 ID: {tg_user.id}\n"
+                f"👤 @{_username(tg_user.username)}\n"
+                f"💠 К выводу: {format_stars(amount)} TON\n"
+                f"📬 Кошелёк: {safe_address}"
+            )
 
         db.save_data()
     try:
         send_message(ADMIN_CHAT_ID, caption, reply_markup=_admin_withdraw_keyboard(transaction['id']))
     except Exception:
         pass
-    return {'ok': True, 'message': 'Заявка отправлена', 'transactions': _recent_transactions(tg_user.id)}
+    return {
+        'ok': True,
+        'message': 'Заявка отправлена',
+        'profile': _serialize_profile(tg_user.id),
+        'transactions': _recent_transactions(tg_user.id),
+    }
 
 
 @app.post('/api/transactions')
@@ -5034,7 +5505,7 @@ async def upload_payment_proof(
             payment_method = payload.get('payment_method')
             target_username = (payload.get('target_username') or '').strip().lstrip('@')
             recipient_user_id = _find_user_id_by_username(target_username) if target_username else tg_user.id
-            transaction = _create_transaction({
+            tx_payload = {
                 'type': 'stars',
                 'user_id': tg_user.id,
                 'stars': stars,
@@ -5046,8 +5517,22 @@ async def upload_payment_proof(
                 'recipient_user_id': recipient_user_id,
                 'delivered_to_balance': False,
                 'proof_hash': proof_hash,
-            })
+            }
+            if payment_method == 'ton_wallet':
+                ton_amount = get_star_price_ton(stars)
+                tx_payload['ton_amount'] = ton_amount
+            transaction = _create_transaction(tx_payload)
             safe_target = html.escape(f"@{target_username}" if target_username else f"@{safe_user}", quote=False)
+            if payment_method == 'ton_wallet':
+                payment_lines = (
+                    f"💠 К оплате: {format_stars(transaction['ton_amount'])} TON\n"
+                    f"📬 Оплата: TON кошелёк"
+                )
+            else:
+                payment_lines = (
+                    f"💰 {amount:.2f} грн\n"
+                    f"💳 Оплата: Mono (карта)"
+                )
             caption = (
                 f"🆕 Новая заявка #{transaction['id']}\n\n"
                 f"🛒 Товар: Stars\n"
@@ -5055,7 +5540,7 @@ async def upload_payment_proof(
                 f"👤 Покупатель: @{safe_user}\n"
                 f"🎁 Получатель: {safe_target}\n"
                 f"⭐️ {stars}\n"
-                f"💰 {amount:.2f} грн"
+                f"{payment_lines}"
             )
             if target_username and not recipient_user_id:
                 caption += '\nℹ️ Получатель не найден в базе по username'
@@ -5069,7 +5554,7 @@ async def upload_payment_proof(
             amount = float(premium_prices[months])
             payment_method = payload.get('payment_method')
             target_username = (payload.get('target_username') or '').strip().lstrip('@')
-            transaction = _create_transaction({
+            tx_payload = {
                 'type': 'premium',
                 'user_id': tg_user.id,
                 'months': months,
@@ -5078,8 +5563,22 @@ async def upload_payment_proof(
                 'target_username': target_username or None,
                 'status': 'pending',
                 'proof_hash': proof_hash,
-            })
+            }
+            if payment_method == 'ton_wallet':
+                ton_amount = get_premium_price_ton(months)
+                tx_payload['ton_amount'] = ton_amount
+            transaction = _create_transaction(tx_payload)
             safe_target = html.escape(f"@{target_username}" if target_username else 'не указан', quote=False)
+            if payment_method == 'ton_wallet':
+                payment_lines = (
+                    f"💠 К оплате: {format_stars(transaction['ton_amount'])} TON\n"
+                    f"📬 Оплата: TON кошелёк"
+                )
+            else:
+                payment_lines = (
+                    f"💰 {amount:.2f} грн\n"
+                    f"💳 Оплата: Mono (карта)"
+                )
             caption = (
                 f"🆕 Новая заявка #{transaction['id']}\n\n"
                 f"🛒 Товар: Telegram Premium\n"
@@ -5087,7 +5586,7 @@ async def upload_payment_proof(
                 f"👤 @{safe_user}\n"
                 f"📅 Срок: {months} мес.\n"
                 f"🎯 Для: {safe_target}\n"
-                f"💰 {amount:.2f} грн"
+                f"{payment_lines}"
             )
             success_text = 'Заявка на Premium отправлена на проверку'
 
@@ -5172,6 +5671,7 @@ class PlinkoDropIn(BaseModel):
     rows: int = 10
     risk: str = 'medium'
     balls: int = 1
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 PLINKO_MULTIPLIERS = {
     8: {
@@ -5214,7 +5714,7 @@ def plinko_drop(payload: PlinkoDropIn):
     if payload.rows not in PLINKO_MULTIPLIERS or payload.risk not in ['low', 'medium', 'high']:
         _error(400, 'Неверные параметры игры')
         
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
     
     ball_bet = amount / balls
     multipliers_table = PLINKO_MULTIPLIERS[payload.rows][payload.risk]
@@ -5243,7 +5743,7 @@ def plinko_drop(payload: PlinkoDropIn):
         
     total_payout = round(total_payout, 4 if payload.currency == 'ton' else 1)
     if total_payout > 0:
-        _add_balance(user_data, payload.currency, total_payout)
+        _add_balance(user_data, payload.currency, total_payout, balance_mode=payload.balance_mode, bet_amount=amount)
         
     stats = db.game_stats.setdefault('plinko', {'games_played': 0, 'wins': 0, 'losses': 0, 'total_bet': 0.0, 'total_paid_out': 0.0, 'biggest_win': 0.0})
     stats['games_played'] += balls
@@ -5274,7 +5774,9 @@ def plinko_drop(payload: PlinkoDropIn):
         'profile': _serialize_profile(tg_user.id),
         'currency': payload.currency,
         'balance_stars': user_data.get('balance_stars', 0),
-        'balance_ton': user_data.get('balance_ton', 0.0)
+        'balance_ton': user_data.get('balance_ton', 0.0),
+        'bonus_stars': get_numeric_bonus_stars(user_data),
+        'bonus_ton': get_numeric_bonus_ton(user_data),
     }
 
 # ==============================================================================
@@ -5286,6 +5788,7 @@ class TowerStartIn(BaseModel):
     amount: float
     currency: str = 'stars'
     difficulty: str = 'medium'
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 class TowerStepIn(BaseModel):
     init_data: str
@@ -5351,7 +5854,7 @@ def tower_start(payload: TowerStartIn):
     if payload.difficulty not in TOWER_CONFIGS:
         _error(400, 'Неверная сложность')
         
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
     
     cfg = TOWER_CONFIGS[payload.difficulty]
     
@@ -5366,6 +5869,7 @@ def tower_start(payload: TowerStartIn):
     user_data['miniapp_tower'] = {
         'bet': amount,
         'currency': payload.currency,
+        'balance_mode': payload.balance_mode,
         'difficulty': payload.difficulty,
         'floors': floors,
         'current_floor': 0,
@@ -5463,7 +5967,7 @@ def tower_cashout(payload: TowerCashoutIn):
         
     mult = session['multipliers'][session['current_floor']-1]
     payout = round(session['bet'] * mult, 4 if session['currency'] == 'ton' else 1)
-    _add_balance(user_data, session['currency'], payout)
+    _add_balance(user_data, session['currency'], payout, balance_mode=session.get('balance_mode', 'main'), bet_amount=float(session['bet']))
     
     stats = db.game_stats.setdefault('tower', {'games_played': 0, 'wins': 0, 'losses': 0, 'total_bet': 0.0, 'total_paid_out': 0.0, 'biggest_win': 0.0})
     stats['games_played'] += 1
@@ -5493,6 +5997,7 @@ class BlackjackStartIn(BaseModel):
     init_data: str
     amount: float
     currency: str = 'stars'
+    balance_mode: Literal['main', 'bonus'] = 'main'
 
 class BlackjackActionIn(BaseModel):
     init_data: str
@@ -5558,7 +6063,7 @@ def blackjack_start(payload: BlackjackStartIn):
     if user_data.get('miniapp_blackjack'):
         _error(400, 'Игра Блэкджек уже начата')
         
-    _sub_balance_checked(user_data, payload.currency, amount)
+    _sub_balance_checked(user_data, payload.currency, amount, balance_mode=payload.balance_mode)
     
     deck = get_blackjack_deck()
     player_hand = [deck.pop(), deck.pop()]
@@ -5572,7 +6077,7 @@ def blackjack_start(payload: BlackjackStartIn):
     if player_score == 21:
         if dealer_score == 21:
             # Push
-            _add_balance(user_data, payload.currency, amount)
+            _add_balance(user_data, payload.currency, amount, balance_mode=payload.balance_mode, bet_amount=amount)
             stats['games_played'] += 1
             stats['total_bet'] += amount
             stats['total_paid_out'] += amount
@@ -5591,7 +6096,7 @@ def blackjack_start(payload: BlackjackStartIn):
         else:
             # Player blackjack
             payout = round(amount * 2.5, 4 if payload.currency == 'ton' else 1)
-            _add_balance(user_data, payload.currency, payout)
+            _add_balance(user_data, payload.currency, payout, balance_mode=payload.balance_mode, bet_amount=amount)
             stats['games_played'] += 1
             stats['total_bet'] += amount
             stats['total_paid_out'] += payout
@@ -5614,6 +6119,7 @@ def blackjack_start(payload: BlackjackStartIn):
     user_data['miniapp_blackjack'] = {
         'bet': amount,
         'currency': payload.currency,
+        'balance_mode': payload.balance_mode,
         'deck': deck,
         'player_hand': player_hand,
         'dealer_hand': dealer_hand,
@@ -5713,7 +6219,7 @@ def play_dealer_turn(session, stats, user_data, tg_user):
     payout = round(payout, 4 if currency == 'ton' else 1)
     
     if payout > 0:
-        _add_balance(user_data, currency, payout)
+        _add_balance(user_data, currency, payout, balance_mode=session.get('balance_mode', 'main'), bet_amount=bet)
         
     stats['games_played'] += 1
     stats['total_bet'] += bet
@@ -5763,7 +6269,7 @@ def blackjack_double(payload: BlackjackActionIn):
         _error(400, 'Удвоить ставку можно только первым ходом')
         
     bet = session['bet']
-    _sub_balance_checked(user_data, session['currency'], bet)
+    _sub_balance_checked(user_data, session['currency'], bet, balance_mode=session.get('balance_mode', 'main'))
     
     session['bet'] = bet * 2
     session['doubled'] = True
@@ -5843,6 +6349,8 @@ def play_upgrade(payload: UpgradePlayIn):
         if bet_value <= 0:
             _error(400, 'Некорректная стоимость выбранного NFT')
     elif mode == 'stars':
+        if payload.balance_mode == 'bonus':
+            _error(400, 'В Апгрейде нельзя ставить с бонусного баланса')
         amount = round(float(payload.stars_amount or 0), 1)
         if amount < 5:
             _error(400, 'Минимальная ставка — 5 звёзд')
@@ -5857,7 +6365,7 @@ def play_upgrade(payload: UpgradePlayIn):
         
     # Deduct bet
     if mode == 'stars':
-        _sub_balance_checked(user_data, 'stars', bet_value)
+        _sub_balance_checked(user_data, 'stars', bet_value, balance_mode=payload.balance_mode)
     elif mode == 'inventory':
         user_data['miniapp_inventory'] = [x for x in user_data.get('miniapp_inventory', []) if str(x.get('id') or '') != gift_id]
         

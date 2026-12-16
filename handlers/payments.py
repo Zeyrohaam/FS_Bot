@@ -26,7 +26,12 @@ from utils.ton_rate import async_ton_to_uah_buy_price, async_uah_to_ton
 # Aliases so the rest of the module keeps the same call-sites
 ton_to_uah_buy_price = async_ton_to_uah_buy_price
 uah_to_ton = async_uah_to_ton
-from utils.pricing import get_premium_prices, get_star_packages
+from utils.pricing import (
+    get_premium_price_ton,
+    get_premium_prices,
+    get_star_packages,
+    get_star_price_ton,
+)
 from utils.referrals import reward_referrer_for_purchase
 
 router = Router()
@@ -38,6 +43,7 @@ class PaymentStates(StatesGroup):
     waiting_premium_username = State()
     waiting_withdraw_amount = State()
     waiting_ton_withdraw_amount = State()
+    waiting_ton_withdraw_address = State()
     waiting_payment_proof = State()
     waiting_ton_topup_amount = State()
 
@@ -374,7 +380,10 @@ async def process_custom_amount(message: Message, state: FSMContext):
     except Exception:
         await message.answer("❌ Введите число")
         return
-    price = get_price(stars)
+    try:
+        price = get_price(stars)
+    except ValueError:
+        price = None
     if price is None:
         await message.answer("❌ Введите от 50 до 10000")
         return
@@ -403,6 +412,8 @@ async def stars_target_self(callback: CallbackQuery, state: FSMContext):
         return
     package["purchase_for"] = "self"
     package["target_username"] = None
+    package["payment_method"] = "mono"
+    package.pop("ton_amount", None)
     await state.update_data(selected_package=package)
     await safe_edit_message(
         callback,
@@ -422,6 +433,8 @@ async def stars_target_friend(callback: CallbackQuery, state: FSMContext):
         await callback.answer("❌ Заказ не найден", show_alert=True)
         return
     package["purchase_for"] = "friend"
+    package["payment_method"] = "mono"
+    package.pop("ton_amount", None)
     await state.update_data(selected_package=package)
     await state.set_state(PaymentStates.waiting_stars_target_username)
     await safe_edit_message(callback, "🎁 Покупка звёзд другу\n\nОтправьте @username человека, которому нужно купить звёзды.")
@@ -445,6 +458,8 @@ async def stars_target_username_received(message: Message, state: FSMContext):
         return
     package["purchase_for"] = "friend"
     package["target_username"] = username
+    package["payment_method"] = "mono"
+    package.pop("ton_amount", None)
     await state.update_data(selected_package=package)
     await show_stars_payment_options(message, state)
 
@@ -517,6 +532,8 @@ async def payment_mono(callback: CallbackQuery, state: FSMContext):
     if not package:
         await callback.answer("❌ Ошибка пакета", show_alert=True)
         return
+    package["payment_method"] = "mono"
+    package.pop("ton_amount", None)
     await state.update_data(selected_package=package)
     await state.set_state(PaymentStates.waiting_payment_proof)
     target_line = "🙋 Покупка <b>себе</b>" if not package.get("target_username") else f"🎁 Получатель: <b>{package['target_username']}</b>"
@@ -543,10 +560,11 @@ async def payment_ton_balance(callback: CallbackQuery, state: FSMContext):
     if not package:
         await callback.answer("❌ Ошибка пакета", show_alert=True)
         return
-    ton_amount = await uah_to_ton(float(package["price"]))
-    if ton_amount is None:
+    ton_amount = get_star_price_ton(int(package["stars"]))
+    if ton_amount is None or ton_amount <= 0:
         await callback.answer("Не удалось получить курс TON", show_alert=True)
         return
+    db.refresh()
     user_data = register_user_if_needed(callback.from_user.id, callback.from_user.username)
     if get_numeric_ton_balance(user_data) < ton_amount:
         await callback.answer("Недостаточно TON на балансе", show_alert=True)
@@ -631,11 +649,13 @@ async def payment_ton_wallet(callback: CallbackQuery, state: FSMContext):
     if not package:
         await callback.answer("❌ Ошибка пакета", show_alert=True)
         return
-    await state.update_data(selected_package=package)
-    ton_amount = await uah_to_ton(float(package["price"]))
-    if ton_amount is None:
+    ton_amount = get_star_price_ton(int(package["stars"]))
+    if ton_amount is None or ton_amount <= 0:
         await callback.answer("Не удалось получить курс TON", show_alert=True)
         return
+    package["payment_method"] = "ton_wallet"
+    package["ton_amount"] = float(ton_amount)
+    await state.update_data(selected_package=package)
     await state.set_state(PaymentStates.waiting_payment_proof)
     safe_target = html_lib.escape(package.get("target_username") or "", quote=False)
     target_line = "🙋 Покупка <b>себе</b>" if not safe_target else f"🎁 Получатель: <b>{safe_target}</b>"
@@ -661,11 +681,12 @@ async def premium_pay_ton_wallet(callback: CallbackQuery, state: FSMContext):
     if not premium:
         await callback.answer("Заказ не найден", show_alert=True)
         return
-    ton_amount = await uah_to_ton(float(premium["price"]))
-    if ton_amount is None:
+    ton_amount = get_premium_price_ton(int(premium["months"]))
+    if ton_amount is None or ton_amount <= 0:
         await callback.answer("Не удалось получить курс TON", show_alert=True)
         return
     premium["payment_method"] = "ton_wallet"
+    premium["ton_amount"] = float(ton_amount)
     await state.update_data(premium_order=premium)
     text = f"💠 Оплата на TON кошелёк\n\n👑 Telegram Premium на {premium['months']} мес. = {float(premium['price']):.2f} грн\n💠 К оплате: {format_stars(ton_amount)} TON\n💠 TON адрес: {TON}"
     if int(premium["months"]) == 1:
@@ -708,6 +729,7 @@ async def premium_pay_mono(callback: CallbackQuery, state: FSMContext):
         await callback.answer("❌ Ошибка заказа", show_alert=True)
         return
     premium["payment_method"] = "mono"
+    premium.pop("ton_amount", None)
     await state.update_data(premium_order=premium)
     if int(premium["months"]) == 1:
         await state.set_state(PaymentStates.waiting_payment_proof)
@@ -725,10 +747,11 @@ async def premium_pay_ton_balance(callback: CallbackQuery, state: FSMContext):
     if not premium:
         await callback.answer("Заказ не найден", show_alert=True)
         return
-    ton_amount = await uah_to_ton(float(premium["price"]))
-    if ton_amount is None:
+    ton_amount = get_premium_price_ton(int(premium["months"]))
+    if ton_amount is None or ton_amount <= 0:
         await callback.answer("Не удалось получить курс TON", show_alert=True)
         return
+    db.refresh()
     user_data = register_user_if_needed(callback.from_user.id, callback.from_user.username)
     if get_numeric_ton_balance(user_data) < ton_amount:
         await callback.answer("Недостаточно TON на балансе", show_alert=True)
@@ -881,6 +904,7 @@ async def withdraw_ton_start(callback: CallbackQuery, state: FSMContext):
 async def process_withdraw_amount(message: Message, state: FSMContext):
     if await _handle_waiting_navigation(message, state, "main"):
         return
+    db.refresh()
     user_data = register_user_if_needed(message.from_user.id, message.from_user.username)
     balance = get_numeric_balance(user_data)
     try:
@@ -935,6 +959,7 @@ async def process_withdraw_amount(message: Message, state: FSMContext):
 async def process_ton_withdraw_amount(message: Message, state: FSMContext):
     if await _handle_waiting_navigation(message, state, "main"):
         return
+    db.refresh()
     user_data = register_user_if_needed(message.from_user.id, message.from_user.username)
     balance = get_numeric_ton_balance(user_data)
     try:
@@ -952,11 +977,51 @@ async def process_ton_withdraw_amount(message: Message, state: FSMContext):
             parse_mode="HTML",
         )
         return
+    await state.update_data(ton_withdraw_amount=amount)
+    await state.set_state(PaymentStates.waiting_ton_withdraw_address)
+    await message.answer(
+        f"💠 <b>Вывод {format_stars(amount)} TON</b>\n\n"
+        f"📬 Введите адрес вашего TON-кошелька (например: <code>UQ...</code> или <code>EQ...</code>):",
+        parse_mode="HTML",
+        reply_markup=back_only_keyboard(),
+    )
+
+
+@router.message(PaymentStates.waiting_ton_withdraw_address)
+async def process_ton_withdraw_address(message: Message, state: FSMContext):
+    if await _handle_waiting_navigation(message, state, "main"):
+        return
+    ton_address = (message.text or "").strip()
+    if len(ton_address) < 20 or len(ton_address) > 128 or any(ch.isspace() for ch in ton_address):
+        await message.answer(
+            "❌ <b>Некорректный адрес TON-кошелька</b>\n\n"
+            "Отправьте корректный адрес кошелька (без пробелов, от 20 символов):",
+            parse_mode="HTML",
+        )
+        return
+    data = await state.get_data()
+    amount = float(data.get("ton_withdraw_amount", 0) or 0)
+    if amount <= 0:
+        await state.clear()
+        await message.answer("❌ <b>Сумма вывода не найдена. Попробуйте снова.</b>", parse_mode="HTML")
+        return
+    db.refresh()
+    user_data = register_user_if_needed(message.from_user.id, message.from_user.username)
+    balance = get_numeric_ton_balance(user_data)
+    if amount > balance:
+        await state.clear()
+        await message.answer(
+            f"❌ <b>Недостаточно TON на балансе</b>\n\n"
+            f"Доступно: <b>{format_stars(balance)} TON</b>",
+            parse_mode="HTML",
+        )
+        return
     sub_ton_balance(user_data, amount)
     transaction = {
         "type": "withdraw_ton",
         "user_id": message.from_user.id,
         "ton_amount": amount,
+        "ton_address": ton_address,
         "status": "pending",
         "date": datetime.now().strftime("%d.%m.%Y %H:%M"),
         "source": "bot",
@@ -965,16 +1030,19 @@ async def process_ton_withdraw_amount(message: Message, state: FSMContext):
     db.add_transaction(transaction)
     db.save_data()
     clean_username = html_lib.escape(message.from_user.username or "unknown", quote=False)
+    safe_address = html_lib.escape(ton_address, quote=False)
     caption = (
         f"💠 <b>Новая заявка на вывод TON #{transaction['id']}</b>\n\n"
         f"👤 ID: <code>{message.from_user.id}</code>\n"
         f"👤 @{clean_username}\n"
-        f"💠 К выводу: <b>{format_stars(amount)} TON</b>"
+        f"💠 К выводу: <b>{format_stars(amount)} TON</b>\n"
+        f"📬 Кошелёк: <code>{safe_address}</code>"
     )
     await message.bot.send_message(ADMIN_CHAT_ID, caption, parse_mode="HTML", reply_markup=admin_withdraw_keyboard(transaction["id"]))
     await state.clear()
     await message.answer(
         "✅ <b>Заявка на вывод TON отправлена!</b>\n\n"
+        f"📬 Кошелёк: <code>{safe_address}</code>\n"
         "Сумма заблокирована до подтверждения администратора.\n"
         "<i>Обычно это занимает несколько минут</i>",
         parse_mode="HTML",
@@ -1013,7 +1081,12 @@ async def handle_payment_proof(message: Message, state: FSMContext):
         if stars_amount < 50 or stars_amount > 10000:
             await message.answer("❌ <b>Некорректный пакет Stars</b>", parse_mode="HTML")
             return
-        official_price = float(get_price(stars_amount))
+        packages_uah = get_star_packages()
+        if stars_amount in packages_uah:
+            official_price = float(packages_uah[stars_amount])
+        else:
+            official_price = float(get_price(stars_amount))
+        payment_method = package.get("payment_method") or "mono"
         target_username = package.get("target_username")
         recipient_user_id = find_user_id_by_username(target_username) if target_username else message.from_user.id
         purchase_for = "friend" if target_username else "self"
@@ -1022,6 +1095,7 @@ async def handle_payment_proof(message: Message, state: FSMContext):
             "user_id": message.from_user.id,
             "stars": stars_amount,
             "amount": official_price,
+            "payment_method": payment_method,
             "status": "pending",
             "date": datetime.now().strftime("%d.%m.%Y %H:%M"),
             "purchase_for": purchase_for,
@@ -1030,8 +1104,21 @@ async def handle_payment_proof(message: Message, state: FSMContext):
             "delivered_to_balance": False,
             "source": "bot",
         }
+        if payment_method == "ton_wallet":
+            ton_amount = float(package.get("ton_amount") or get_star_price_ton(stars_amount))
+            transaction["ton_amount"] = ton_amount
         transaction = db.add_transaction(transaction)
         safe_target = html_lib.escape(target_username or ("@" + (message.from_user.username or "unknown")), quote=False)
+        if payment_method == "ton_wallet":
+            payment_lines = (
+                f"💠 К оплате: <b>{format_stars(transaction['ton_amount'])} TON</b>\n"
+                f"📬 Метод: <b>TON кошелёк</b>"
+            )
+        else:
+            payment_lines = (
+                f"💰 Сумма: <b>{official_price:.2f} грн</b>\n"
+                f"💳 Метод: <b>Mono (карта)</b>"
+            )
         caption = (
             f"🆕 <b>Новая заявка на оплату #{transaction['id']}</b>\n"
             f"━━━━━━━━━━━━━━━━━━\n\n"
@@ -1039,7 +1126,7 @@ async def handle_payment_proof(message: Message, state: FSMContext):
             f"👤 Покупатель: <code>{message.from_user.id}</code> (@{sender_name})\n"
             f"🎁 Получатель: <b>{safe_target}</b>\n"
             f"⭐ Количество: <b>{stars_amount} ⭐️</b>\n"
-            f"💰 Сумма: <b>{official_price:.2f} грн</b>"
+            f"{payment_lines}"
         )
         if target_username and not recipient_user_id:
             caption += "\n\n<i>ℹ️ Получатель не найден в базе — требуется ручная выдача</i>"
@@ -1100,27 +1187,41 @@ async def handle_payment_proof(message: Message, state: FSMContext):
             await message.answer("❌ <b>Некорректный срок Premium</b>", parse_mode="HTML")
             return
         official_prem_price = float(prem_prices[months_val])
+        payment_method = premium.get("payment_method") or "mono"
         target_username = premium.get("target_username")
         transaction = {
             "type": "premium",
             "user_id": message.from_user.id,
             "months": months_val,
             "amount": official_prem_price,
-            "payment_method": premium.get("payment_method"),
+            "payment_method": payment_method,
             "target_username": target_username,
             "status": "pending",
             "date": datetime.now().strftime("%d.%m.%Y %H:%M"),
             "source": "bot",
         }
+        if payment_method == "ton_wallet":
+            ton_amount = float(premium.get("ton_amount") or get_premium_price_ton(months_val))
+            transaction["ton_amount"] = ton_amount
         transaction = db.add_transaction(transaction)
         who_for = html_lib.escape(target_username or "Себе", quote=False)
+        if payment_method == "ton_wallet":
+            payment_lines = (
+                f"💠 К оплате: <b>{format_stars(transaction['ton_amount'])} TON</b>\n"
+                f"📬 Метод: <b>TON кошелёк</b>"
+            )
+        else:
+            payment_lines = (
+                f"💰 Сумма: <b>{official_prem_price:.2f} грн</b>\n"
+                f"💳 Метод: <b>Mono (карта)</b>"
+            )
         caption = (
             f"🆕 <b>Новая заявка на Premium #{transaction['id']}</b>\n"
             f"━━━━━━━━━━━━━━━━━━\n\n"
             f"👤 Покупатель: <code>{message.from_user.id}</code> (@{sender_name})\n"
             f"👑 Срок: <b>{months_val} мес.</b>\n"
             f"🎯 Получатель: <b>{who_for}</b>\n"
-            f"💰 Сумма: <b>{official_prem_price:.2f} грн</b>"
+            f"{payment_lines}"
         )
         success_text = (
             "✅ <b>Чек отправлен на проверку!</b>\n\n"

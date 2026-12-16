@@ -41,3 +41,6 @@ desktop.ini
 # Backups produced by the bot
 *.zip
 backups/
+
+# Runtime artifacts
+var/runtime/

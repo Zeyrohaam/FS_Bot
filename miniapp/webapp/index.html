@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
   <title>Freaking Stars Mini App</title>
   <script src="https://telegram.org/js/telegram-web-app.js?62"></script>
-  <link rel="stylesheet" href="/webapp/assets/app.css?v=24" />
+  <link rel="stylesheet" href="/webapp/assets/app.css?v=26" />
 </head>
 <body>
   <div class="space-backdrop" aria-hidden="true">
@@ -35,6 +35,7 @@
           <div class="metric-body">
             <span class="metric-tag">Баланс Stars</span>
             <strong id="starsBalance">0</strong>
+            <span class="metric-tag" style="font-size:11px; opacity:0.85;">🎁 Бонус: <b id="bonusStarsBalance">0</b> ⭐<span id="bonusStarsWagerHint" style="display:none; opacity:0.8;"></span></span>
           </div>
           <button type="button" class="balance-topup-btn stars-topup" id="topupStarsBtn" onclick="handleTopupStars(event)" title="Пополнить Stars" aria-label="Пополнить Stars">
             <span class="plus-icon">+</span>
@@ -45,6 +46,7 @@
           <div class="metric-body">
             <span class="metric-tag">Баланс TON</span>
             <strong id="tonBalance">0</strong>
+            <span class="metric-tag" style="font-size:11px; opacity:0.85;">🎁 Бонус: <b id="bonusTonBalance">0</b> TON<span id="bonusTonWagerHint" style="display:none; opacity:0.8;"></span></span>
           </div>
           <button type="button" class="balance-topup-btn ton-topup" id="topupTonBtn" onclick="handleTopupTon(event)" title="Пополнить TON" aria-label="Пополнить TON">
             <span class="plus-icon">+</span>
@@ -268,7 +270,15 @@
       <section class="tab-panel" data-panel="cases">
         <div class="section-grid one-col">
           <article class="cardish panel full-row">
-            <div class="panel-head"><h2>Кейсы ⭐</h2></div>
+            <div class="panel-head">
+              <h2>Кейсы ⭐</h2>
+              <label style="margin:0; font-size:12px;">Баланс
+                <select id="casesBalanceMode">
+                  <option value="main">💳 Основной</option>
+                  <option value="bonus">🎁 Бонусный</option>
+                </select>
+              </label>
+            </div>
             <div class="casino-cases">
               <article class="cardish game-card case-card" data-case="case150">
                 <div class="case-meta">
@@ -425,6 +435,7 @@
           <article class="cardish panel">
             <div class="panel-head"><h2>💠 Вывести TON</h2><span class="hint">заявка админу</span></div>
             <label>Количество<input id="withdrawTonAmount" type="number" min="0.1" step="0.1" value="1" /></label>
+            <label>Адрес TON кошелька<input id="withdrawTonAddress" type="text" placeholder="UQ... или EQ..." /></label>
             <button class="primary" id="withdrawTonBtn">Отправить заявку</button>
           </article>
         </div>
@@ -478,12 +489,124 @@
                 <span class="eyebrow">Соревнования & Призы</span>
                 <h2>🏆 Звёздные Турниры</h2>
               </div>
-              <button class="ghost small" id="reloadTournamentsBtn" onclick="loadTournaments()">Обновить</button>
+              <div class="actions" style="display:flex; gap:8px;">
+                <button class="primary small" type="button" id="toggleUserTournCreateBtn" onclick="toggleUserTournamentForm()">➕ Создать турнир</button>
+                <button class="ghost small" id="reloadTournamentsBtn" onclick="loadTournaments()">Обновить</button>
+              </div>
             </div>
-            <p class="muted-note">Соревнуйтесь с другими игроками, поднимайтесь в таблице лидеров и выигрывайте Stars!</p>
+            <p class="muted-note">Соревнуйтесь с другими игроками, поднимайтесь в таблице лидеров и выигрывайте Stars! Вы также можете создать свой турнир — банк призов спишется сразу.</p>
             
             <div class="tournaments-filter-bar" id="tournamentsFilterBar">
               <!-- Кнопки выбора турниров будут рендериться динамически -->
+            </div>
+          </article>
+
+          <!-- Форма создания турнира обычным пользователем -->
+          <article class="cardish panel tourn-create-panel" id="userTournCreateCard" style="display:none;">
+            <div class="panel-head">
+              <div class="panel-title-group">
+                <span class="eyebrow">Пользовательский турнир</span>
+                <h2>🏆 Создать свой турнир</h2>
+              </div>
+              <button class="ghost small" type="button" onclick="toggleUserTournamentForm(false)">Закрыть</button>
+            </div>
+            <div class="form-inputs-group">
+              <label>Название турнира
+                <input id="userTournTitle" type="text" placeholder="Например: Вечерний турнир" />
+              </label>
+              <label>Описание
+                <textarea id="userTournDesc" rows="2" placeholder="Условия и описание турнира..."></textarea>
+              </label>
+              <label>Критерий победы
+                <select id="userTournMetric" onchange="handleUserMetricChange()">
+                  <option value="max_single_win">🔥 Самый большой разовый выигрыш в играх</option>
+                  <option value="total_win">💰 Сумма всех выигрышей в играх</option>
+                  <option value="total_bet">🎲 Общий оборот ставок в играх</option>
+                  <option value="games_won_count">🎯 Количество побед в играх</option>
+                  <option value="max_single_purchase">⭐ Самая большая разовая покупка звёзд</option>
+                  <option value="total_stars_bought">🛍️ Общее количество купленных звёзд</option>
+                </select>
+              </label>
+              <div id="userTournGamesWrap">
+                <span class="field-label" style="display:block; font-size:12px; font-weight:600; margin-bottom:8px; color:var(--muted,#8e9f96);">Участвующие игры:</span>
+                <div class="tourn-games-grid" id="userTournGamesGrid">
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameMines" value="mines" checked /> <span>💣 Мины</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameCrash" value="crash" checked /> <span>🚀 Краш</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameRoulette" value="roulette" checked /> <span>🎡 Рулетка</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameCoin" value="coin" checked /> <span>🪙 Монетка</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameCases" value="cases" checked /> <span>🎁 Кейсы</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameTower" value="tower" checked /> <span>🧗 Башня</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGamePlinko" value="plinko" checked /> <span>🟢 Плинко</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameBlackjack" value="blackjack" checked /> <span>🃏 Блэкджек</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameDice" value="dice" checked /> <span>🎲 Кости</span></label>
+                  <label class="tourn-game-check-card"><input type="checkbox" id="userTournGameUpgrade" value="upgrade" checked /> <span>⚡ Апгрейд</span></label>
+                </div>
+              </div>
+              <div class="tourn-time-grid">
+                <label>Дата и время начала
+                  <input id="userTournStartTime" type="datetime-local" />
+                </label>
+                <label>Дата и время окончания
+                  <input id="userTournEndTime" type="datetime-local" />
+                </label>
+              </div>
+              <div id="userTournPrizesSection">
+                <div class="tourn-prize-row" data-user-place="1">
+                  <div class="tourn-prize-row-head">
+                    <strong style="font-size:13px;">🥇 1 место</strong>
+                    <div class="prize-type-toggle">
+                      <button type="button" class="user-prize-type-btn active" data-place="1" data-type="stars" onclick="setUserPrizeType(1,'stars')">⭐ Звёзды</button>
+                      <button type="button" class="user-prize-type-btn" data-place="1" data-type="nft" onclick="setUserPrizeType(1,'nft')">🎁 Подарок</button>
+                    </div>
+                  </div>
+                  <div id="userPrizeStarsWrap1">
+                    <label style="font-size:12px; margin:0;">Сумма (⭐) <input id="userTournPrize1" type="number" min="0" step="1" value="100" oninput="updateUserTournBankSummary()" style="width:100%; margin-top:4px;" /></label>
+                  </div>
+                  <div id="userPrizeNftWrap1" style="display:none; margin-top:8px;">
+                    <label style="font-size:12px; margin:0;">Подарок из вашего инвентаря
+                      <select id="userTournGiftSelect1" onchange="updateUserTournBankSummary()" style="width:100%; margin-top:4px;"></select>
+                    </label>
+                  </div>
+                </div>
+                <div class="tourn-prize-row" data-user-place="2">
+                  <div class="tourn-prize-row-head">
+                    <strong style="font-size:13px;">🥈 2 место</strong>
+                    <div class="prize-type-toggle">
+                      <button type="button" class="user-prize-type-btn active" data-place="2" data-type="stars" onclick="setUserPrizeType(2,'stars')">⭐ Звёзды</button>
+                      <button type="button" class="user-prize-type-btn" data-place="2" data-type="nft" onclick="setUserPrizeType(2,'nft')">🎁 Подарок</button>
+                    </div>
+                  </div>
+                  <div id="userPrizeStarsWrap2">
+                    <label style="font-size:12px; margin:0;">Сумма (⭐) <input id="userTournPrize2" type="number" min="0" step="1" value="50" oninput="updateUserTournBankSummary()" style="width:100%; margin-top:4px;" /></label>
+                  </div>
+                  <div id="userPrizeNftWrap2" style="display:none; margin-top:8px;">
+                    <label style="font-size:12px; margin:0;">Подарок из вашего инвентаря
+                      <select id="userTournGiftSelect2" onchange="updateUserTournBankSummary()" style="width:100%; margin-top:4px;"></select>
+                    </label>
+                  </div>
+                </div>
+                <div class="tourn-prize-row" data-user-place="3">
+                  <div class="tourn-prize-row-head">
+                    <strong style="font-size:13px;">🥉 3 место</strong>
+                    <div class="prize-type-toggle">
+                      <button type="button" class="user-prize-type-btn active" data-place="3" data-type="stars" onclick="setUserPrizeType(3,'stars')">⭐ Звёзды</button>
+                      <button type="button" class="user-prize-type-btn" data-place="3" data-type="nft" onclick="setUserPrizeType(3,'nft')">🎁 Подарок</button>
+                    </div>
+                  </div>
+                  <div id="userPrizeStarsWrap3">
+                    <label style="font-size:12px; margin:0;">Сумма (⭐) <input id="userTournPrize3" type="number" min="0" step="1" value="25" oninput="updateUserTournBankSummary()" style="width:100%; margin-top:4px;" /></label>
+                  </div>
+                  <div id="userPrizeNftWrap3" style="display:none; margin-top:8px;">
+                    <label style="font-size:12px; margin:0;">Подарок из вашего инвентаря
+                      <select id="userTournGiftSelect3" onchange="updateUserTournBankSummary()" style="width:100%; margin-top:4px;"></select>
+                    </label>
+                  </div>
+                </div>
+              </div>
+              <div class="summary" id="userTournBankSummary">Банк к списанию: 175 ⭐</div>
+              <div class="actions">
+                <button class="primary" type="button" id="userCreateTournBtn" onclick="createUserTournament()">🏆 Создать турнир</button>
+              </div>
             </div>
           </article>
 
@@ -569,7 +692,6 @@
                 </label>
                 <div class="actions">
                   <button class="primary" id="adminSaveStarPackagesBtn">Сохранить Stars пакеты</button>
-                  <button class="ghost" id="adminSaveStarsPerTonBtn">Сохранить коэффициент</button>
                 </div>
               </article>
 
@@ -586,6 +708,72 @@
                 </label>
                 <div class="actions">
                   <button class="primary" id="adminSavePremiumBtn">Сохранить Premium цены</button>
+                </div>
+              </article>
+
+              <article class="cardish panel">
+                <div class="panel-head">
+                  <div class="panel-title-group">
+                    <span class="eyebrow">TON ценообразование</span>
+                    <h2>💠 Курс TON (UAH)</h2>
+                  </div>
+                  <span class="hint">Фиксированный курс 1 TON в грн</span>
+                </div>
+                <label>Курс 1 TON (UAH)
+                  <input type="number" id="adminTonRateInput" min="0.01" step="0.01" placeholder="200" />
+                </label>
+                <div class="actions">
+                  <button class="primary" id="adminSaveTonRateBtn">Сохранить курс TON</button>
+                </div>
+              </article>
+
+              <article class="cardish panel">
+                <div class="panel-head">
+                  <div class="panel-title-group">
+                    <span class="eyebrow">Бонусная система</span>
+                    <h2>🎁 Вейджер бонуса (X)</h2>
+                  </div>
+                  <span class="hint">Множитель отыгрыша перед выводом на основной</span>
+                </div>
+                <label>Вейджер (X, например 2 = нужно отыграть 2x от бонуса)
+                  <input type="number" id="adminBonusWagerInput" min="0" max="100" step="0.1" placeholder="2" />
+                </label>
+                <div class="actions">
+                  <button class="primary" id="adminSaveBonusWagerBtn">Сохранить вейджер</button>
+                </div>
+              </article>
+
+              <article class="cardish panel">
+                <div class="panel-head">
+                  <div class="panel-title-group">
+                    <span class="eyebrow">TON ценообразование</span>
+                    <h2>💠 Stars в TON</h2>
+                  </div>
+                  <span class="hint">Формат JSON-объекта</span>
+                </div>
+                <label>Пакеты Stars в TON
+                  <textarea id="adminStarPackagesTonJson" rows="6" placeholder='{"50":0.18,"100":0.36}'></textarea>
+                </label>
+                <div class="actions">
+                  <button class="primary" id="adminSaveStarPackagesTonBtn">Сохранить Stars в TON</button>
+                  <button class="ghost" id="adminResetStarPackagesTonBtn">Сбросить на авто</button>
+                </div>
+              </article>
+
+              <article class="cardish panel">
+                <div class="panel-head">
+                  <div class="panel-title-group">
+                    <span class="eyebrow">TON ценообразование</span>
+                    <h2>💠 Premium в TON</h2>
+                  </div>
+                  <span class="hint">Формат JSON-объекта</span>
+                </div>
+                <label>Цены Premium в TON
+                  <textarea id="adminPremiumTonJson" rows="6" placeholder='{"1":0.70,"3":3.05,"6":3.90,"12":6.85}'></textarea>
+                </label>
+                <div class="actions">
+                  <button class="primary" id="adminSavePremiumTonBtn">Сохранить Premium в TON</button>
+                  <button class="ghost" id="adminResetPremiumTonBtn">Сбросить на авто</button>
                 </div>
               </article>
 
@@ -759,6 +947,27 @@
                   <button class="ghost" id="adminResetMinesBtn" disabled>Сбросить игру "Мины" у пользователя</button>
                   <button class="ghost" id="adminResetAllGamesBtn" disabled>Скинуть все игры</button>
                 </div>
+                <div class="inline-grid compact-3" style="margin-top:8px;">
+                  <label>Валюта
+                    <select id="adminAdjCurrency">
+                      <option value="stars">⭐ Stars</option>
+                      <option value="ton">💠 TON</option>
+                    </select>
+                  </label>
+                  <label>Баланс
+                    <select id="adminAdjTarget">
+                      <option value="main">💳 Основной</option>
+                      <option value="bonus">🎁 Бонусный</option>
+                    </select>
+                  </label>
+                  <label>Сумма (+ или -)
+                    <input id="adminAdjAmount" type="number" step="0.01" placeholder="100 или -50" />
+                  </label>
+                </div>
+                <div class="actions" style="margin-top:6px;">
+                  <input id="adminAdjReason" type="text" placeholder="Причина (от 3 символов)" />
+                  <button class="primary" id="adminAdjBalanceBtn" disabled>Изменить баланс</button>
+                </div>
                 <pre id="adminTrackResult" class="summary">Введите идентификатор пользователя.</pre>
               </article>
 
@@ -792,7 +1001,19 @@
                 <div class="inline-grid compact-3">
                   <label>Код<input id="adminPromoCode" type="text" placeholder="sale2025" /></label>
                   <label>Макс. использований<input id="adminPromoMaxUses" type="number" min="1" value="50" /></label>
-                  <label>Начисление ⭐<input id="adminPromoAmount" type="number" min="1" value="25" /></label>
+                  <label>Начисление<input id="adminPromoAmount" type="number" min="0.01" step="0.01" value="25" /></label>
+                  <label>Валюта
+                    <select id="adminPromoCurrency">
+                      <option value="stars">⭐ Stars</option>
+                      <option value="ton">💠 TON</option>
+                    </select>
+                  </label>
+                  <label>Куда начислять
+                    <select id="adminPromoTarget">
+                      <option value="bonus">🎁 Бонусный баланс</option>
+                      <option value="main">💳 Основной баланс</option>
+                    </select>
+                  </label>
                 </div>
                 <div class="actions">
                   <button class="primary" id="adminCreatePromoBtn">Создать промокод</button>
@@ -1059,6 +1280,7 @@
             <div class="panel-head"><h2>Crash</h2><span class="hint">автовывод или ручной выход</span></div>
             <label>Ставка<input id="crashAmount" type="number" min="5" step="0.1" value="10" /></label>
             <label>Валюта<select id="crashCurrency"><option value="stars">Stars</option><option value="ton">TON</option></select></label>
+            <label>Баланс<select id="crashBalanceMode"><option value="main">💳 Основной</option><option value="bonus">🎁 Бонусный</option></select></label>
             <label>Автовывод<input id="crashAutoX" type="number" min="1.01" max="9.88" step="0.01" value="1.50" /></label>
           </section>
         </div>
@@ -1076,6 +1298,7 @@
             </div>
             <label>Ставка<input id="coinAmount" type="number" min="5" step="1" value="10" /></label>
             <label>Валюта<select id="coinCurrency"><option value="stars">Stars</option><option value="ton">TON</option></select></label>
+            <label>Баланс<select id="coinBalanceMode"><option value="main">💳 Основной</option><option value="bonus">🎁 Бонусный</option></select></label>
             <label>Выбор<select id="coinChoice"><option value="eagle">Орёл</option><option value="tails">Решка</option><option value="edge">Ребро</option></select></label>
             <div class="summary" id="coinResult">Сделайте ставку и нажмите играть.</div>
             <div class="actions"><button class="primary" id="coinPlayBtn">Играть</button></div>
@@ -1096,17 +1319,18 @@
             <label>Общая ставка<input id="plinkoAmount" type="number" min="5" step="1" value="10" /></label>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
               <label>Валюта<select id="plinkoCurrency"><option value="stars">Stars</option><option value="ton">TON</option></select></label>
-              <label>Шариков
-                <select id="plinkoBalls">
-                  <option value="1" selected>1 шарик</option>
-                  <option value="2">2 шарика</option>
-                  <option value="3">3 шарика</option>
-                  <option value="5">5 шариков</option>
-                  <option value="10">10 шариков</option>
-                  <option value="20">20 шариков</option>
-                </select>
-              </label>
+              <label>Баланс<select id="plinkoBalanceMode"><option value="main">💳 Основной</option><option value="bonus">🎁 Бонусный</option></select></label>
             </div>
+            <label>Шариков
+              <select id="plinkoBalls">
+                <option value="1" selected>1 шарик</option>
+                <option value="2">2 шарика</option>
+                <option value="3">3 шарика</option>
+                <option value="5">5 шариков</option>
+                <option value="10">10 шариков</option>
+                <option value="20">20 шариков</option>
+              </select>
+            </label>
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
               <label>Ряды<select id="plinkoRows"><option value="8">8 рядов</option><option value="10" selected>10 рядов</option><option value="12">12 рядов</option><option value="14">14 рядов</option><option value="16">16 рядов</option></select></label>
               <label>Риск<select id="plinkoRisk"><option value="low">Низкий</option><option value="medium" selected>Средний</option><option value="high">Высокий</option></select></label>
@@ -1138,6 +1362,7 @@
             <div class="panel-head"><h2>Tower</h2><span class="hint">Ступеньки с минами</span></div>
             <label>Ставка<input id="towerAmount" type="number" min="5" step="1" value="10" /></label>
             <label>Валюта<select id="towerCurrency"><option value="stars">Stars</option><option value="ton">TON</option></select></label>
+            <label>Баланс<select id="towerBalanceMode"><option value="main">💳 Основной</option><option value="bonus">🎁 Бонусный</option></select></label>
             <label>Сложность<select id="towerDifficulty"><option value="easy">Лёгкая (1 мина / 4 плитки)</option><option value="medium" selected>Средняя (1 мина / 3 плитки)</option><option value="hard">Сложная (1 мина / 2 плитки)</option></select></label>
             <div class="actions">
               <button class="primary" id="towerStartBtn">Начать игру</button>
@@ -1163,9 +1388,10 @@
               </div>
             </div>
             <div class="bj-controls">
-              <div class="inline-grid compact-2">
+              <div class="inline-grid compact-3">
                 <label>Ставка<input id="bjAmount" type="number" min="5" step="1" value="10" /></label>
                 <label>Валюта<select id="bjCurrency"><option value="stars">Stars</option><option value="ton">TON</option></select></label>
+                <label>Баланс<select id="bjBalanceMode"><option value="main">💳 Основной</option><option value="bonus">🎁 Бонусный</option></select></label>
               </div>
               <div class="actions">
                 <button class="primary" id="bjDealBtn">Раздать карты</button>
@@ -1425,6 +1651,6 @@
     </div>
   </div>
 
-  <script src="/webapp/assets/app.js?v=59"></script>
+  <script src="/webapp/assets/app.js?v=65"></script>
 </body>
 </html>

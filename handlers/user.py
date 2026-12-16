@@ -12,7 +12,18 @@ from handlers.payments import buy_stars, buy_premium, start_ton_topup_flow
 from handlers.reviews import show_reviews_menu
 from handlers.support import support_menu, suggestion_menu, SupportStates
 from keyboards.reply import main_menu, menu_with_back, purchases_menu, support_category_menu
-from utils.helpers import add_star_balance, format_stars, get_numeric_balance, register_user_if_needed
+from utils.helpers import (
+    add_bonus_star_balance,
+    add_bonus_ton_balance,
+    add_star_balance,
+    add_ton_balance,
+    format_stars,
+    get_numeric_balance,
+    get_numeric_bonus_stars,
+    get_numeric_bonus_ton,
+    get_numeric_ton_balance,
+    register_user_if_needed,
+)
 from utils.referrals import bind_referral, get_user_referral_summary
 from utils.subscription import get_subscription_status, subscription_keyboard
 from handlers.miniapp import build_open_app_keyboard
@@ -286,6 +297,7 @@ async def promo_code_input(message: Message, state: FSMContext):
         )
         return
 
+    db.refresh()
     user_data = register_user_if_needed(message.from_user.id, message.from_user.username)
     code = _normalize_promocode(message.text or "")
 
@@ -315,7 +327,12 @@ async def promo_code_input(message: Message, state: FSMContext):
 
     used_by = promo.setdefault("used_by", [])
     max_uses = int(promo.get("max_uses", 0) or 0)
-    amount = int(promo.get("amount_stars", 0) or 0)
+    currency = str(promo.get("currency") or "stars").lower()
+    balance_target = str(promo.get("balance_target") or "main").lower()
+    if currency == "ton":
+        amount = float(promo.get("amount_ton", promo.get("amount", 0)) or 0)
+    else:
+        amount = float(promo.get("amount_stars", promo.get("amount", 0)) or 0)
 
     if message.from_user.id in used_by:
         await state.clear()
@@ -341,14 +358,32 @@ async def promo_code_input(message: Message, state: FSMContext):
     promo["used_count"] = int(promo.get("used_count", 0) or 0) + 1
     if int(promo["used_count"]) >= max_uses:
         promo["active"] = False
-    add_star_balance(user_data, amount)
+    if currency == "ton":
+        if balance_target == "bonus":
+            add_bonus_ton_balance(user_data, amount)
+            target_label = "бонусный TON баланс"
+            new_balance_text = f"🎁 Бонусный TON: <b>{format_stars(get_numeric_bonus_ton(user_data))} TON</b>"
+        else:
+            add_ton_balance(user_data, amount)
+            target_label = "основной TON баланс"
+            new_balance_text = f"💠 Баланс TON: <b>{format_stars(get_numeric_ton_balance(user_data))} TON</b>"
+        unit = "TON 💠"
+    else:
+        if balance_target == "bonus":
+            add_bonus_star_balance(user_data, amount)
+            target_label = "бонусный баланс Stars"
+            new_balance_text = f"🎁 Бонусный баланс: <b>{format_stars(get_numeric_bonus_stars(user_data))} ⭐️</b>"
+        else:
+            add_star_balance(user_data, amount)
+            target_label = "основной баланс Stars"
+            new_balance_text = f"💎 Баланс Stars: <b>{format_stars(get_numeric_balance(user_data))} ⭐️</b>"
+        unit = "⭐️"
     db.save_data()
-
     await state.clear()
     await message.answer(
         f"✅ <b>Промокод активирован!</b>\n\n"
-        f"🎁 Начислено: <b>{amount} ⭐️</b>\n"
-        f"💎 Новый баланс: <b>{format_stars(user_data.get('balance_stars', 0))} ⭐️</b>",
+        f"🎁 Начислено на {target_label}: <b>+{format_stars(amount)} {unit}</b>\n"
+        f"{new_balance_text}",
         parse_mode="HTML",
     )
 

@@ -35,7 +35,7 @@ def _merge_user_value(base, local, remote, key=None):
                 merged[item_key] = merged_value
         return merged
 
-    if key in {"balance_stars", "balance_ton", "total_stars", "referral_earnings_stars"}:
+    if key in {"balance_stars", "balance_ton", "bonus_stars", "bonus_ton", "total_stars", "referral_earnings_stars"}:
         if all(isinstance(value, (int, float)) and not isinstance(value, bool) for value in (base, local, remote)):
             return remote + (local - base)
 
@@ -64,6 +64,8 @@ class Database:
         self.transaction_id_counter: int = 1
         self.suggestion_id_counter: int = 1
         self._users_snapshot: dict[str, dict[str, Any]] = {}
+        self._transactions_snapshot: list[dict[str, Any]] = []
+        self._file_snapshots: dict[str, Any] = {}
         self.load_data()
 
     def _load_file(self, name: str, default: Any):
@@ -139,10 +141,13 @@ class Database:
         with _USERS_LOCK:
             if self.users and self.users != getattr(self, "_users_snapshot", None):
                 self._save_users_file()
+            if self.transactions != getattr(self, "_transactions_snapshot", []):
+                self._save_transactions_file()
             self.load_data()
 
     def refresh_pricing_settings(self):
         self.pricing_settings = self._load_file("pricing_db.json", {})
+        self._file_snapshots["pricing_db.json"] = deepcopy(self.pricing_settings)
 
     def load_data(self):
         loaded_users = self._load_file("users_db.json", {})
@@ -199,6 +204,18 @@ class Database:
         self.pricing_settings = self._load_file("pricing_db.json", {})
         self.tournaments = self._load_file("tournaments_db.json", [])
         self.game_events = self._load_file("game_events_db.json", [])
+        self._transactions_snapshot = deepcopy(self.transactions) if isinstance(self.transactions, list) else []
+        self._file_snapshots = {
+            "reviews_db.json": deepcopy(self.reviews),
+            "suggestions_db.json": deepcopy(self.suggestions),
+            "restricted_db.json": deepcopy(self.restricted_users),
+            "sub_logs.json": deepcopy(self.sub_logs),
+            "games_stats.json": deepcopy(self.game_stats),
+            "promocodes_db.json": deepcopy(self.promocodes),
+            "pricing_db.json": deepcopy(self.pricing_settings),
+            "tournaments_db.json": deepcopy(self.tournaments),
+            "game_events_db.json": deepcopy(self.game_events),
+        }
         self.transaction_id_counter = max((int(t.get("id", 0)) for t in self.transactions if str(t.get("id", "")).isdigit()), default=0) + 1
         self.suggestion_id_counter = max((int(s.get("id", 0)) for s in self.suggestions if str(s.get("id", "")).isdigit()), default=0) + 1
 
@@ -224,6 +241,7 @@ class Database:
             self.transactions = merged
             self.transaction_id_counter = max((int(t.get("id", 0)) for t in self.transactions if str(t.get("id", "")).isdigit()), default=0) + 1
             self._save_file("transactions_db.json", self.transactions)
+            self._transactions_snapshot = deepcopy(self.transactions)
 
     def add_transaction(self, transaction: dict) -> dict:
         with _USERS_LOCK:
@@ -235,21 +253,31 @@ class Database:
             latest.append(transaction)
             self._save_file("transactions_db.json", latest)
             self.transactions = latest
+            self._transactions_snapshot = deepcopy(self.transactions)
             self.transaction_id_counter = int(transaction["id"]) + 1
             return transaction
 
     def save_data(self):
-        self._save_users_file()
-        self._save_transactions_file()
-        self._save_file("reviews_db.json", self.reviews)
-        self._save_file("suggestions_db.json", self.suggestions)
-        self._save_file("restricted_db.json", self.restricted_users)
-        self._save_file("sub_logs.json", self.sub_logs)
-        self._save_file("games_stats.json", self.game_stats)
-        self._save_file("promocodes_db.json", self.promocodes)
-        self._save_file("pricing_db.json", self.pricing_settings)
-        self._save_file("tournaments_db.json", self.tournaments)
-        self._save_file("game_events_db.json", self.game_events)
+        with _USERS_LOCK:
+            if self.users != getattr(self, "_users_snapshot", None):
+                self._save_users_file()
+            if self.transactions != getattr(self, "_transactions_snapshot", None):
+                self._save_transactions_file()
+            aux_files = (
+                ("reviews_db.json", self.reviews),
+                ("suggestions_db.json", self.suggestions),
+                ("restricted_db.json", self.restricted_users),
+                ("sub_logs.json", self.sub_logs),
+                ("games_stats.json", self.game_stats),
+                ("promocodes_db.json", self.promocodes),
+                ("pricing_db.json", self.pricing_settings),
+                ("tournaments_db.json", self.tournaments),
+                ("game_events_db.json", self.game_events),
+            )
+            for filename, value in aux_files:
+                if value != self._file_snapshots.get(filename):
+                    self._save_file(filename, value)
+                    self._file_snapshots[filename] = deepcopy(value)
 
     def add_sub_log(self, user_id: int, username: str | None, channel: str, action: str):
         self.sub_logs.append({

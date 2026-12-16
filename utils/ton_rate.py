@@ -1,188 +1,84 @@
-import asyncio
+from __future__ import annotations
+
 import time
-from typing import Any
 
-import requests
+from utils.pricing import get_ton_rate
 
-_BINANCE_TON_URL = "https://api.binance.com/api/v3/ticker/price?symbol=TONUSDT"
-_NBU_USD_URL = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?valcode=USD&json"
-_CACHE_TTL_SECONDS = 30
-_cache: dict[str, Any] = {
-    "expires_at": 0.0,
-    "ton_usdt": None,
-    "usd_uah": None,
-    "updated_at": 0.0,
-}
-
-
-def _fetch_ton_usdt_from_binance() -> float | None:
-    try:
-        response = requests.get(_BINANCE_TON_URL, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        return float(data["price"])
-    except Exception:
-        return None
-
-
-def _fetch_usd_uah_rate() -> float | None:
-    try:
-        response = requests.get(_NBU_USD_URL, timeout=10)
-        response.raise_for_status()
-        data = response.json()
-        if isinstance(data, list) and data:
-            return float(data[0]["rate"])
-    except Exception:
-        return None
-    return None
-
-
-def _refresh_cache() -> None:
-    """Fetch fresh rates synchronously and update cache. Safe to run in a thread."""
-    ton_usdt = _fetch_ton_usdt_from_binance()
-    usd_uah = _fetch_usd_uah_rate()
-    now = time.time()
-    if ton_usdt is not None and usd_uah is not None:
-        _cache.update({
-            "expires_at": now + _CACHE_TTL_SECONDS,
-            "ton_usdt": ton_usdt,
-            "usd_uah": usd_uah,
-            "updated_at": now,
-        })
+_DEFAULT_USD_UAH = 41.5
 
 
 # ──────────────────────────────────────────────────────
 # Sync API (for miniapp_backend / non-async callers)
 # ──────────────────────────────────────────────────────
 
-def get_ton_market_data() -> dict[str, float | None]:
-    """Synchronous. Safe to call from non-async context (e.g. FastAPI/miniapp_backend)."""
-    now = time.time()
-    if _cache["expires_at"] > now and _cache["ton_usdt"] and _cache["usd_uah"]:
-        return {
-            "ton_usdt": float(_cache["ton_usdt"]),
-            "usd_uah": float(_cache["usd_uah"]),
-            "updated_at": float(_cache["updated_at"]),
-        }
-    _refresh_cache()
+def get_ton_market_data() -> dict[str, float]:
+    """Return market-compatible dict derived from manual TON/UAH rate."""
+    rate = float(get_ton_rate())
+    usd_uah = _DEFAULT_USD_UAH
+    ton_usdt = round(rate / usd_uah, 6) if usd_uah > 0 else 0.0
     return {
-        "ton_usdt": _cache["ton_usdt"],
-        "usd_uah": _cache["usd_uah"],
-        "updated_at": float(_cache.get("updated_at") or now),
+        "ton_uah": rate,
+        "ton_usdt": ton_usdt,
+        "usd_uah": usd_uah,
+        "updated_at": time.time(),
     }
 
 
-def get_ton_uah_rate() -> float | None:
-    data = get_ton_market_data()
-    ton_usdt = data.get("ton_usdt")
-    usd_uah = data.get("usd_uah")
-    if ton_usdt is None or usd_uah is None:
-        return None
-    return float(ton_usdt) * float(usd_uah)
+def get_ton_uah_rate() -> float:
+    return float(get_ton_rate())
 
 
-def get_ton_uah_sell_rate(markup_percent: float = 10.0) -> float | None:
+def get_ton_uah_sell_rate(markup_percent: float = 10.0) -> float:
     base_rate = get_ton_uah_rate()
-    if base_rate is None:
-        return None
     return base_rate * (1 + markup_percent / 100)
 
 
 def uah_to_ton(uah_amount: float) -> float | None:
     rate = get_ton_uah_rate()
-    if not rate:
+    if not rate or rate <= 0:
         return None
     return round(float(uah_amount) / rate, 4)
 
 
-def ton_to_uah_buy_price(ton_amount: float, markup_percent: float = 10.0) -> dict[str, float] | None:
+def ton_to_uah_buy_price(ton_amount: float, markup_percent: float = 10.0) -> dict[str, float]:
     data = get_ton_market_data()
-    ton_usdt = data.get("ton_usdt")
-    usd_uah = data.get("usd_uah")
-    if ton_usdt is None or usd_uah is None:
-        return None
-
     ton_amount = float(ton_amount)
-    base_uah_per_ton = float(ton_usdt) * float(usd_uah)
+    base_uah_per_ton = float(data["ton_uah"])
     final_uah_per_ton = base_uah_per_ton * (1 + markup_percent / 100)
     base_total_uah = ton_amount * base_uah_per_ton
     final_total_uah = ton_amount * final_uah_per_ton
-    final_total_usdt = ton_amount * float(ton_usdt) * (1 + markup_percent / 100)
+    ton_usdt = float(data["ton_usdt"])
+    final_total_usdt = ton_amount * ton_usdt * (1 + markup_percent / 100)
 
     return {
         "ton_amount": ton_amount,
-        "ton_usdt": float(ton_usdt),
-        "usd_uah": float(usd_uah),
+        "ton_usdt": ton_usdt,
+        "usd_uah": float(data["usd_uah"]),
         "base_uah_per_ton": base_uah_per_ton,
         "final_uah_per_ton": final_uah_per_ton,
         "base_total_uah": base_total_uah,
         "final_total_uah": final_total_uah,
         "final_total_usdt": final_total_usdt,
-        "updated_at": float(data.get("updated_at") or time.time()),
+        "updated_at": float(data["updated_at"]),
         "markup_percent": float(markup_percent),
     }
 
 
 # ──────────────────────────────────────────────────────
-# Async API (for aiogram handlers — never blocks event loop)
+# Async API (for aiogram handlers)
 # ──────────────────────────────────────────────────────
 
-async def async_get_ton_market_data() -> dict[str, float | None]:
-    """Async — runs HTTP fetches in a thread pool so the event loop is never blocked."""
-    now = time.time()
-    if _cache["expires_at"] > now and _cache["ton_usdt"] and _cache["usd_uah"]:
-        return {
-            "ton_usdt": float(_cache["ton_usdt"]),
-            "usd_uah": float(_cache["usd_uah"]),
-            "updated_at": float(_cache["updated_at"]),
-        }
-    await asyncio.to_thread(_refresh_cache)
-    return {
-        "ton_usdt": _cache["ton_usdt"],
-        "usd_uah": _cache["usd_uah"],
-        "updated_at": float(_cache.get("updated_at") or now),
-    }
+async def async_get_ton_market_data() -> dict[str, float]:
+    return get_ton_market_data()
 
 
-async def async_get_ton_uah_rate() -> float | None:
-    data = await async_get_ton_market_data()
-    ton_usdt = data.get("ton_usdt")
-    usd_uah = data.get("usd_uah")
-    if ton_usdt is None or usd_uah is None:
-        return None
-    return float(ton_usdt) * float(usd_uah)
+async def async_get_ton_uah_rate() -> float:
+    return get_ton_uah_rate()
 
 
 async def async_uah_to_ton(uah_amount: float) -> float | None:
-    rate = await async_get_ton_uah_rate()
-    if not rate:
-        return None
-    return round(float(uah_amount) / rate, 4)
+    return uah_to_ton(uah_amount)
 
 
-async def async_ton_to_uah_buy_price(ton_amount: float, markup_percent: float = 10.0) -> dict[str, float] | None:
-    data = await async_get_ton_market_data()
-    ton_usdt = data.get("ton_usdt")
-    usd_uah = data.get("usd_uah")
-    if ton_usdt is None or usd_uah is None:
-        return None
-
-    ton_amount = float(ton_amount)
-    base_uah_per_ton = float(ton_usdt) * float(usd_uah)
-    final_uah_per_ton = base_uah_per_ton * (1 + markup_percent / 100)
-    base_total_uah = ton_amount * base_uah_per_ton
-    final_total_uah = ton_amount * final_uah_per_ton
-    final_total_usdt = ton_amount * float(ton_usdt) * (1 + markup_percent / 100)
-
-    return {
-        "ton_amount": ton_amount,
-        "ton_usdt": float(ton_usdt),
-        "usd_uah": float(usd_uah),
-        "base_uah_per_ton": base_uah_per_ton,
-        "final_uah_per_ton": final_uah_per_ton,
-        "base_total_uah": base_total_uah,
-        "final_total_uah": final_total_uah,
-        "final_total_usdt": final_total_usdt,
-        "updated_at": float(data.get("updated_at") or time.time()),
-        "markup_percent": float(markup_percent),
-    }
+async def async_ton_to_uah_buy_price(ton_amount: float, markup_percent: float = 10.0) -> dict[str, float]:
+    return ton_to_uah_buy_price(ton_amount, markup_percent=markup_percent)

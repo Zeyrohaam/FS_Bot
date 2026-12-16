@@ -12,6 +12,8 @@ from utils.helpers import (
     add_ton_balance,
     format_stars,
     get_numeric_balance,
+    get_numeric_bonus_stars,
+    get_numeric_bonus_ton,
     get_numeric_ton_balance,
     register_user_if_needed,
     safe_edit_message,
@@ -25,11 +27,19 @@ from utils.cases import (
     set_case_chances,
 )
 from utils.pricing import (
+    get_bonus_wager_x,
     get_premium_prices,
+    get_premium_prices_ton,
     get_star_packages,
+    get_star_packages_ton,
     get_star_rates,
+    get_ton_rate,
+    update_bonus_wager_x,
     update_premium_prices,
+    update_premium_prices_ton,
+    update_star_packages_ton,
     update_star_rates,
+    update_ton_rate,
 )
 from utils.cards import get_active_card, load_cards_data, set_active_card, update_card_number
 
@@ -45,6 +55,7 @@ class BroadcastAdminStates(StatesGroup):
 
 class PromoAdminStates(StatesGroup):
     waiting_max_uses = State()
+    waiting_target = State()
     waiting_amount_stars = State()
     waiting_code_word = State()
 
@@ -56,6 +67,10 @@ class TrackUserStates(StatesGroup):
 class PricingAdminStates(StatesGroup):
     waiting_star_rates = State()
     waiting_premium_prices = State()
+    waiting_ton_rate = State()
+    waiting_star_packages_ton = State()
+    waiting_premium_prices_ton = State()
+    waiting_bonus_wager = State()
 
 
 class CaseChancesAdminStates(StatesGroup):
@@ -156,6 +171,8 @@ async def show_profile(message: Message):
     user_data = register_user_if_needed(message.from_user.id, message.from_user.username)
     balance = get_numeric_balance(user_data)
     ton_balance = get_numeric_ton_balance(user_data)
+    bonus_stars = get_numeric_bonus_stars(user_data)
+    bonus_ton = get_numeric_bonus_ton(user_data)
     total_bought = int(user_data.get("total_stars", 0) or 0)
 
     ref_count = len(user_data.get("referrals", [])) if isinstance(user_data.get("referrals"), list) else 0
@@ -167,7 +184,9 @@ async def show_profile(message: Message):
         f"🆔 ID: <code>{message.from_user.id}</code>\n"
         f"👤 Username: @{user_data.get('username', 'unknown')}\n\n"
         f"⭐ <b>Баланс Stars:</b> {format_stars(balance)} ⭐️\n"
+        f"🎁 <b>Бонусный Stars:</b> {format_stars(bonus_stars)} ⭐️\n"
         f"💠 <b>Баланс TON:</b> {format_stars(ton_balance)} TON\n"
+        f"🎁 <b>Бонусный TON:</b> {format_stars(bonus_ton)} TON\n"
         f"🛒 <b>Куплено всего:</b> {total_bought} ⭐️\n\n"
         f"👥 <b>Рефералов:</b> {ref_count}\n"
         f"💰 <b>Заработано с рефералов:</b> {format_stars(ref_earnings)} ⭐️"
@@ -717,8 +736,8 @@ async def admin_promocode_start(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await state.set_state(PromoAdminStates.waiting_max_uses)
     await callback.message.answer(
-        "🎁 <b>Создание промокода (Шаг 1/3)</b>\n\n"
-        "Введите максимальное количество активаций (число):",
+        "🎁 <b>Создание промокода (Шаг 1/4)</b>\n\n"
+        "Введите максимальное количество активаций (целое число, например: <code>50</code>):",
         parse_mode="HTML",
         reply_markup=menu_with_back(callback.from_user.id in ADMIN_IDS)
     )
@@ -743,13 +762,57 @@ async def admin_promocode_max_uses(message: Message, state: FSMContext):
         return
 
     await state.update_data(promocode_max_uses=int(raw))
-    await state.set_state(PromoAdminStates.waiting_amount_stars)
-    await message.answer(
-        "💎 <b>Создание промокода (Шаг 2/3)</b>\n\n"
-        "Введите сумму начисления в Stars ⭐ (целое число):",
-        parse_mode="HTML",
-        reply_markup=menu_with_back(message.from_user.id in ADMIN_IDS)
+    await state.set_state(PromoAdminStates.waiting_target)
+    kb = InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎁 Бонусный Stars ⭐", callback_data="promo_target:stars:bonus"),
+                InlineKeyboardButton(text="💳 Основной Stars ⭐", callback_data="promo_target:stars:main"),
+            ],
+            [
+                InlineKeyboardButton(text="🎁 Бонусный TON 💠", callback_data="promo_target:ton:bonus"),
+                InlineKeyboardButton(text="💳 Основной TON 💠", callback_data="promo_target:ton:main"),
+            ],
+        ]
     )
+    await message.answer(
+        "🎯 <b>Создание промокода (Шаг 2/4)</b>\n\n"
+        "Куда начислять награду с промокода?",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
+
+
+@router.callback_query(PromoAdminStates.waiting_target, F.data.startswith("promo_target:"))
+async def admin_promocode_target(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    parts = (callback.data or "").split(":")
+    if len(parts) != 3:
+        await callback.answer("Неверный выбор", show_alert=True)
+        return
+    currency = "ton" if parts[1] == "ton" else "stars"
+    target = "main" if parts[2] == "main" else "bonus"
+    await state.update_data(promocode_currency=currency, promocode_target=target)
+    await state.set_state(PromoAdminStates.waiting_amount_stars)
+    unit_label = "TON 💠 (например: 0.5 или 2)" if currency == "ton" else "Stars ⭐ (целое число)"
+    await callback.message.answer(
+        "💎 <b>Создание промокода (Шаг 3/4)</b>\n\n"
+        f"Введите сумму начисления в {unit_label}:",
+        parse_mode="HTML",
+        reply_markup=menu_with_back(callback.from_user.id in ADMIN_IDS),
+    )
+    await callback.answer()
+
+
+@router.message(PromoAdminStates.waiting_target)
+async def admin_promocode_target_text(message: Message, state: FSMContext):
+    if (message.text or "").strip() == "⬅️ Назад":
+        await state.clear()
+        await admin_panel(message)
+        return
+    await message.answer("👆 <b>Выберите вариант кнопкой выше</b> (на какой баланс начислять награду).", parse_mode="HTML")
 
 
 @router.message(PromoAdminStates.waiting_amount_stars)
@@ -764,15 +827,26 @@ async def admin_promocode_amount(message: Message, state: FSMContext):
         await state.clear()
         return
 
-    raw = (message.text or "").strip()
-    if not raw.isdigit() or int(raw) <= 0:
-        await message.answer("❌ <b>Введите целое число больше 0</b>", parse_mode="HTML")
-        return
-
-    await state.update_data(promocode_amount_stars=int(raw))
+    data = await state.get_data()
+    currency = data.get("promocode_currency", "stars")
+    raw = (message.text or "").strip().replace(",", ".")
+    if currency == "ton":
+        try:
+            amount_val = round(float(raw), 4)
+            if amount_val <= 0:
+                raise ValueError
+        except Exception:
+            await message.answer("❌ <b>Введите положительное число (например: 0.5)</b>", parse_mode="HTML")
+            return
+        await state.update_data(promocode_amount=amount_val, promocode_amount_stars=0)
+    else:
+        if not raw.isdigit() or int(raw) <= 0:
+            await message.answer("❌ <b>Введите целое число больше 0</b>", parse_mode="HTML")
+            return
+        await state.update_data(promocode_amount=int(raw), promocode_amount_stars=int(raw))
     await state.set_state(PromoAdminStates.waiting_code_word)
     await message.answer(
-        "🔐 <b>Создание промокода (Шаг 3/3)</b>\n\n"
+        "🔐 <b>Создание промокода (Шаг 4/4)</b>\n\n"
         "Введите кодовое слово промокода (например: <code>STAR2026</code>):",
         parse_mode="HTML",
         reply_markup=menu_with_back(message.from_user.id in ADMIN_IDS)
@@ -801,11 +875,17 @@ async def admin_promocode_code(message: Message, state: FSMContext):
         return
 
     data = await state.get_data()
+    currency = data.get("promocode_currency", "stars")
+    balance_target = data.get("promocode_target", "bonus")
+    amount_val = float(data.get("promocode_amount") or data.get("promocode_amount_stars", 0) or 0)
     promo = {
         "code": code_word,
         "max_uses": int(data.get("promocode_max_uses", 0) or 0),
         "used_count": 0,
-        "amount_stars": int(data.get("promocode_amount_stars", 0) or 0),
+        "amount_stars": int(amount_val) if currency == "stars" else 0,
+        "amount_ton": round(amount_val, 4) if currency == "ton" else 0.0,
+        "currency": currency,
+        "balance_target": balance_target,
         "used_by": [],
         "active": True,
         "created_by": message.from_user.id,
@@ -815,12 +895,15 @@ async def admin_promocode_code(message: Message, state: FSMContext):
     db.save_data()
     await state.clear()
 
+    unit = "TON 💠" if currency == "ton" else "⭐️"
+    target_text = "Бонусный баланс" if balance_target == "bonus" else "Основной баланс"
     await message.answer(
         f"✅ <b>Промокод успешно создан!</b>\n"
         f"━━━━━━━━━━━━━━━━━━\n\n"
         f"🔐 Код: <code>{promo['code']}</code>\n"
         f"🔁 Активаций: <b>{promo['max_uses']}</b>\n"
-        f"⭐ Награда: <b>{promo['amount_stars']} ⭐️</b>",
+        f"💰 Награда: <b>{format_stars(amount_val)} {unit}</b>\n"
+        f"🎯 Куда: <b>{target_text}</b>",
         parse_mode="HTML"
     )
 
@@ -871,21 +954,37 @@ def _build_prices_menu() -> InlineKeyboardMarkup:
         inline_keyboard=[
             [InlineKeyboardButton(text="⭐ Цены Stars", callback_data="admin_prices_stars")],
             [InlineKeyboardButton(text="👑 Цены Premium", callback_data="admin_prices_premium")],
+            [InlineKeyboardButton(text="💠 Курс TON (UAH)", callback_data="admin_prices_ton_rate")],
+            [InlineKeyboardButton(text="💠 Stars в TON", callback_data="admin_prices_stars_ton")],
+            [InlineKeyboardButton(text="💠 Premium в TON", callback_data="admin_prices_premium_ton")],
+            [InlineKeyboardButton(text="🎁 Вейджер бонуса (X)", callback_data="admin_prices_bonus_wager")],
             [InlineKeyboardButton(text="🎲 Шансы кейсов", callback_data="admin_cases")],
         ]
     )
 
 
 def _format_current_prices() -> str:
+    ton_rate = get_ton_rate()
+    wager_x = get_bonus_wager_x()
     star_rates = get_star_rates()
     packages = get_star_packages()
+    packages_ton = get_star_packages_ton()
     premium = get_premium_prices()
+    premium_ton = get_premium_prices_ton()
     star_lines = [f"• {mn}–{mx} ⭐ = <b>{rate:.3f}</b> грн/⭐" for mn, mx, rate in star_rates]
-    package_lines = [f"• {stars} ⭐ = <b>{price:.2f}</b> грн" for stars, price in sorted(packages.items())]
-    premium_lines = [f"• {months} мес. = <b>{premium[months]:.2f}</b> грн" for months in sorted(premium.keys())]
+    package_lines = [
+        f"• {stars} ⭐ = <b>{price:.2f}</b> грн (<b>{packages_ton.get(stars, price / ton_rate):.4f}</b> TON)"
+        for stars, price in sorted(packages.items())
+    ]
+    premium_lines = [
+        f"• {months} мес. = <b>{premium[months]:.2f}</b> грн (<b>{premium_ton.get(months, premium[months] / ton_rate):.4f}</b> TON)"
+        for months in sorted(premium.keys())
+    ]
     return (
         "💸 <b>Управление ценами</b>\n"
         "━━━━━━━━━━━━━━━━━━\n\n"
+        f"💠 <b>Курс TON:</b> 1 TON = <b>{ton_rate:.2f}</b> грн\n"
+        f"🎁 <b>Вейджер бонуса:</b> <b>x{wager_x:g}</b>\n\n"
         "⭐ <b>Stars по коэффициентам:</b>\n" + "\n".join(star_lines)
         + "\n\n📦 <b>Пакеты Stars:</b>\n" + "\n".join(package_lines)
         + "\n\n👑 <b>Telegram Premium:</b>\n" + "\n".join(premium_lines)
@@ -1027,6 +1126,221 @@ async def admin_prices_premium_save(message: Message, state: FSMContext):
     update_premium_prices(parsed)
     await state.clear()
     await message.answer("✅ <b>Цены Premium успешно обновлены!</b>\n\n" + _format_current_prices(), parse_mode="HTML")
+
+
+def _parse_star_packages_ton_text(raw_text: str) -> dict[int, float] | None:
+    lines = [line.strip() for line in (raw_text or "").splitlines() if line.strip()]
+    if not lines:
+        return None
+    result: dict[int, float] = {}
+    for line in lines:
+        if "=" not in line:
+            return None
+        left, right = [part.strip() for part in line.split("=", 1)]
+        try:
+            stars = int(left)
+            ton_price = float(right.replace(",", "."))
+        except Exception:
+            return None
+        if stars <= 0 or ton_price <= 0:
+            return None
+        result[stars] = round(ton_price, 4)
+    return result or None
+
+
+@router.callback_query(F.data == "admin_prices_ton_rate")
+async def admin_prices_ton_rate_start(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(PricingAdminStates.waiting_ton_rate)
+    current = get_ton_rate()
+    await callback.message.answer(
+        "💠 <b>Изменение курса TON (UAH)</b>\n\n"
+        "Отправьте фиксированный курс 1 TON в гривнах (например: <code>200</code> или <code>205.5</code>).\n\n"
+        f"<b>Текущий курс:</b> <code>{current:.2f}</code> грн",
+        parse_mode="HTML",
+        reply_markup=menu_with_back(callback.from_user.id in ADMIN_IDS),
+    )
+    await callback.answer()
+
+
+@router.message(PricingAdminStates.waiting_ton_rate)
+async def admin_prices_ton_rate_save(message: Message, state: FSMContext):
+    if (message.text or "").strip() == "⬅️ Назад":
+        await state.clear()
+        await admin_panel(message)
+        return
+    if message.from_user.id not in ADMIN_IDS:
+        await message.answer("❌ <b>Нет доступа</b>", parse_mode="HTML")
+        await state.clear()
+        return
+    try:
+        new_rate = float((message.text or "").strip().replace(",", "."))
+        if new_rate <= 0:
+            raise ValueError
+    except Exception:
+        await message.answer(
+            "❌ <b>Неверный формат</b>. Введите положительное число, например: <code>200</code>",
+            parse_mode="HTML",
+        )
+        return
+    update_ton_rate(new_rate)
+    await state.clear()
+    await message.answer("✅ <b>Курс TON успешно обновлён!</b>\n\n" + _format_current_prices(), parse_mode="HTML")
+
+
+@router.callback_query(F.data == "admin_prices_stars_ton")
+async def admin_prices_stars_ton_start(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(PricingAdminStates.waiting_star_packages_ton)
+    current = get_star_packages_ton()
+    template = "\n".join(f"{stars}={current[stars]:.4f}" for stars in sorted(current.keys()))
+    await callback.message.answer(
+        "💠 <b>Изменение цен Stars в TON</b>\n\n"
+        "Отправьте строки в формате:\n"
+        "<code>50=0.18\n100=0.36\n150=0.54</code>\n\n"
+        "Или отправьте <code>auto</code> для сброса на расчёт по курсу TON.\n\n"
+        f"<b>Текущие значения:</b>\n<code>{template}</code>",
+        parse_mode="HTML",
+        reply_markup=menu_with_back(callback.from_user.id in ADMIN_IDS),
+    )
+    await callback.answer()
+
+
+@router.message(PricingAdminStates.waiting_star_packages_ton)
+async def admin_prices_stars_ton_save(message: Message, state: FSMContext):
+    text = (message.text or "").strip()
+    if text == "⬅️ Назад":
+        await state.clear()
+        await admin_panel(message)
+        return
+    if message.from_user.id not in ADMIN_IDS:
+        await message.answer("❌ <b>Нет доступа</b>", parse_mode="HTML")
+        await state.clear()
+        return
+    if text.lower() == "auto":
+        update_star_packages_ton({})
+        await state.clear()
+        await message.answer(
+            "✅ <b>Цены Stars в TON сброшены на авторасчёт по курсу!</b>\n\n" + _format_current_prices(),
+            parse_mode="HTML",
+        )
+        return
+    parsed = _parse_star_packages_ton_text(text)
+    if not parsed:
+        await message.answer(
+            "❌ <b>Неверный формат</b>. Пример:\n"
+            "<code>50=0.18\n100=0.36\n150=0.54</code>\n\n"
+            "Или отправьте <code>auto</code>.",
+            parse_mode="HTML",
+        )
+        return
+    update_star_packages_ton(parsed)
+    await state.clear()
+    await message.answer("✅ <b>Цены Stars в TON успешно обновлены!</b>\n\n" + _format_current_prices(), parse_mode="HTML")
+
+
+@router.callback_query(F.data == "admin_prices_premium_ton")
+async def admin_prices_premium_ton_start(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(PricingAdminStates.waiting_premium_prices_ton)
+    current = get_premium_prices_ton()
+    template = "\n".join(f"{months}={current[months]:.4f}" for months in [1, 3, 6, 12] if months in current)
+    await callback.message.answer(
+        "💠 <b>Изменение цен Premium в TON</b>\n\n"
+        "Отправьте 4 строки в формате:\n"
+        "<code>1=0.70\n3=3.05\n6=3.90\n12=6.85</code>\n\n"
+        "Или отправьте <code>auto</code> для сброса на расчёт по курсу TON.\n\n"
+        f"<b>Текущие значения:</b>\n<code>{template}</code>",
+        parse_mode="HTML",
+        reply_markup=menu_with_back(callback.from_user.id in ADMIN_IDS),
+    )
+    await callback.answer()
+
+
+@router.message(PricingAdminStates.waiting_premium_prices_ton)
+async def admin_prices_premium_ton_save(message: Message, state: FSMContext):
+    text = (message.text or "").strip()
+    if text == "⬅️ Назад":
+        await state.clear()
+        await admin_panel(message)
+        return
+    if message.from_user.id not in ADMIN_IDS:
+        await message.answer("❌ <b>Нет доступа</b>", parse_mode="HTML")
+        await state.clear()
+        return
+    if text.lower() == "auto":
+        update_premium_prices_ton({})
+        await state.clear()
+        await message.answer(
+            "✅ <b>Цены Premium в TON сброшены на авторасчёт по курсу!</b>\n\n" + _format_current_prices(),
+            parse_mode="HTML",
+        )
+        return
+    parsed = _parse_premium_prices_text(text)
+    if not parsed or any(v <= 0 for v in parsed.values()):
+        await message.answer(
+            "❌ <b>Неверный формат</b>. Пример:\n"
+            "<code>1=0.70\n3=3.05\n6=3.90\n12=6.85</code>\n\n"
+            "Или отправьте <code>auto</code>.",
+            parse_mode="HTML",
+        )
+        return
+    update_premium_prices_ton(parsed)
+    await state.clear()
+    await message.answer("✅ <b>Цены Premium в TON успешно обновлены!</b>\n\n" + _format_current_prices(), parse_mode="HTML")
+
+
+@router.callback_query(F.data == "admin_prices_bonus_wager")
+async def admin_prices_bonus_wager_start(callback: CallbackQuery, state: FSMContext):
+    if callback.from_user.id not in ADMIN_IDS:
+        await callback.answer("Нет доступа", show_alert=True)
+        return
+    await state.clear()
+    await state.set_state(PricingAdminStates.waiting_bonus_wager)
+    current = get_bonus_wager_x()
+    await callback.message.answer(
+        "🎁 <b>Настройка вейджера бонусного баланса (X)</b>\n\n"
+        "Введите множитель отыгрыша (например: <code>2</code> или <code>1.5</code>, <code>0</code> — без отыгрыша).\n"
+        "Например, при бонусе 100 ⭐ и вейджере <code>2</code> нужно отыграть 200 ⭐, чтобы превышение пошло на основной баланс.\n\n"
+        f"<b>Текущий вейджер:</b> <code>x{current:g}</code>",
+        parse_mode="HTML",
+        reply_markup=menu_with_back(callback.from_user.id in ADMIN_IDS),
+    )
+    await callback.answer()
+
+
+@router.message(PricingAdminStates.waiting_bonus_wager)
+async def admin_prices_bonus_wager_save(message: Message, state: FSMContext):
+    if (message.text or "").strip() == "⬅️ Назад":
+        await state.clear()
+        await admin_panel(message)
+        return
+    if message.from_user.id not in ADMIN_IDS:
+        await message.answer("❌ <b>Нет доступа</b>", parse_mode="HTML")
+        await state.clear()
+        return
+    try:
+        new_x = float((message.text or "").strip().replace(",", "."))
+        if new_x < 0 or new_x > 100:
+            raise ValueError
+    except Exception:
+        await message.answer(
+            "❌ <b>Неверный формат</b>. Введите число от 0 до 100, например: <code>2</code>",
+            parse_mode="HTML",
+        )
+        return
+    update_bonus_wager_x(new_x)
+    await state.clear()
+    await message.answer("✅ <b>Вейджер бонуса обновлён!</b>\n\n" + _format_current_prices(), parse_mode="HTML")
 
 
 @router.callback_query(F.data == "admin_cases")

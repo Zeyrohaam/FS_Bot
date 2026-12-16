@@ -23,6 +23,14 @@ def get_numeric_uah_balance(user_data: dict[str, Any]) -> float:
     return float(user_data.get("balance_uah", 0) or 0)
 
 
+def get_numeric_bonus_stars(user_data: dict[str, Any]) -> float:
+    return float(user_data.get("bonus_stars", 0) or 0)
+
+
+def get_numeric_bonus_ton(user_data: dict[str, Any]) -> float:
+    return float(user_data.get("bonus_ton", 0) or 0)
+
+
 def format_stars(value: Any) -> str:
     amount = float(value or 0)
     rounded = round(amount, 2)
@@ -69,6 +77,84 @@ def add_ton_balance(user_data: dict[str, Any], amount: Any) -> float:
     return float(user_data["balance_ton"])
 
 
+def add_bonus_star_balance(user_data: dict[str, Any], amount: Any, update_cap: bool = True, add_wager: bool = True) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("amount must be a finite non-negative number")
+    old_bonus = get_numeric_bonus_stars(user_data)
+    user_data["bonus_stars"] = round(old_bonus + amount, 2)
+    if update_cap:
+        old_cap = float(user_data.get("bonus_stars_cap", 0) or 0)
+        new_cap = round((amount if old_bonus <= 0 else old_cap + amount), 2)
+        user_data["bonus_stars_cap"] = new_cap
+    if add_wager and amount > 0:
+        from utils.pricing import get_bonus_wager_x
+        wager_add = round(amount * get_bonus_wager_x(), 2)
+        old_wager = float(user_data.get("bonus_stars_wager_left", 0) or 0)
+        user_data["bonus_stars_wager_left"] = round((wager_add if old_bonus <= 0 else old_wager + wager_add), 2)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_stars"] = user_data["bonus_stars"]
+        if update_cap:
+            db.users[str(uid)]["bonus_stars_cap"] = user_data["bonus_stars_cap"]
+        if add_wager and amount > 0:
+            db.users[str(uid)]["bonus_stars_wager_left"] = user_data["bonus_stars_wager_left"]
+    return float(user_data["bonus_stars"])
+
+
+def sub_bonus_star_balance(user_data: dict[str, Any], amount: Any) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount <= 0:
+        raise ValueError("deduction amount must be a finite positive number")
+    current = get_numeric_bonus_stars(user_data)
+    if amount > current:
+        raise ValueError("insufficient bonus stars balance")
+    user_data["bonus_stars"] = round(current - amount, 2)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_stars"] = user_data["bonus_stars"]
+    return float(user_data["bonus_stars"])
+
+
+def add_bonus_ton_balance(user_data: dict[str, Any], amount: Any, update_cap: bool = True, add_wager: bool = True) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("amount must be a finite non-negative number")
+    old_bonus = get_numeric_bonus_ton(user_data)
+    user_data["bonus_ton"] = round(old_bonus + amount, 4)
+    if update_cap:
+        old_cap = float(user_data.get("bonus_ton_cap", 0) or 0)
+        new_cap = round((amount if old_bonus <= 0 else old_cap + amount), 4)
+        user_data["bonus_ton_cap"] = new_cap
+    if add_wager and amount > 0:
+        from utils.pricing import get_bonus_wager_x
+        wager_add = round(amount * get_bonus_wager_x(), 4)
+        old_wager = float(user_data.get("bonus_ton_wager_left", 0) or 0)
+        user_data["bonus_ton_wager_left"] = round((wager_add if old_bonus <= 0 else old_wager + wager_add), 4)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_ton"] = user_data["bonus_ton"]
+        if update_cap:
+            db.users[str(uid)]["bonus_ton_cap"] = user_data["bonus_ton_cap"]
+        if add_wager and amount > 0:
+            db.users[str(uid)]["bonus_ton_wager_left"] = user_data["bonus_ton_wager_left"]
+    return float(user_data["bonus_ton"])
+
+
+def sub_bonus_ton_balance(user_data: dict[str, Any], amount: Any) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount <= 0:
+        raise ValueError("deduction amount must be a finite positive number")
+    current = get_numeric_bonus_ton(user_data)
+    if amount > current:
+        raise ValueError("insufficient bonus ton balance")
+    user_data["bonus_ton"] = round(current - amount, 4)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_ton"] = user_data["bonus_ton"]
+    return float(user_data["bonus_ton"])
+
+
 def sub_ton_balance(user_data: dict[str, Any], amount: Any) -> float:
     amount = float(amount or 0)
     if not math.isfinite(amount) or amount <= 0:
@@ -81,6 +167,84 @@ def sub_ton_balance(user_data: dict[str, Any], amount: Any) -> float:
     if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
         db.users[str(uid)]["balance_ton"] = user_data["balance_ton"]
     return float(user_data["balance_ton"])
+
+
+def add_bonus_star_balance(user_data: dict[str, Any], amount: Any, update_cap: bool = True, add_wager: bool = True) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("amount must be a finite non-negative number")
+    old_bonus = get_numeric_bonus_stars(user_data)
+    user_data["bonus_stars"] = round(old_bonus + amount, 2)
+    if update_cap:
+        old_cap = float(user_data.get("bonus_stars_cap", 0) or 0)
+        new_cap = round((amount if old_bonus <= 0 else old_cap + amount), 2)
+        user_data["bonus_stars_cap"] = new_cap
+    if add_wager and amount > 0:
+        from utils.pricing import get_bonus_wager_x
+        wager_add = round(amount * get_bonus_wager_x(), 2)
+        old_wager = float(user_data.get("bonus_stars_wager_left", 0) or 0)
+        user_data["bonus_stars_wager_left"] = round((wager_add if old_bonus <= 0 else old_wager + wager_add), 2)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_stars"] = user_data["bonus_stars"]
+        if update_cap:
+            db.users[str(uid)]["bonus_stars_cap"] = user_data["bonus_stars_cap"]
+        if add_wager and amount > 0:
+            db.users[str(uid)]["bonus_stars_wager_left"] = user_data["bonus_stars_wager_left"]
+    return float(user_data["bonus_stars"])
+
+
+def sub_bonus_star_balance(user_data: dict[str, Any], amount: Any) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount <= 0:
+        raise ValueError("deduction amount must be a finite positive number")
+    current = get_numeric_bonus_stars(user_data)
+    if amount > current:
+        raise ValueError("insufficient bonus stars balance")
+    user_data["bonus_stars"] = round(current - amount, 2)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_stars"] = user_data["bonus_stars"]
+    return float(user_data["bonus_stars"])
+
+
+def add_bonus_ton_balance(user_data: dict[str, Any], amount: Any, update_cap: bool = True, add_wager: bool = True) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("amount must be a finite non-negative number")
+    old_bonus = get_numeric_bonus_ton(user_data)
+    user_data["bonus_ton"] = round(old_bonus + amount, 4)
+    if update_cap:
+        old_cap = float(user_data.get("bonus_ton_cap", 0) or 0)
+        new_cap = round((amount if old_bonus <= 0 else old_cap + amount), 4)
+        user_data["bonus_ton_cap"] = new_cap
+    if add_wager and amount > 0:
+        from utils.pricing import get_bonus_wager_x
+        wager_add = round(amount * get_bonus_wager_x(), 4)
+        old_wager = float(user_data.get("bonus_ton_wager_left", 0) or 0)
+        user_data["bonus_ton_wager_left"] = round((wager_add if old_bonus <= 0 else old_wager + wager_add), 4)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_ton"] = user_data["bonus_ton"]
+        if update_cap:
+            db.users[str(uid)]["bonus_ton_cap"] = user_data["bonus_ton_cap"]
+        if add_wager and amount > 0:
+            db.users[str(uid)]["bonus_ton_wager_left"] = user_data["bonus_ton_wager_left"]
+    return float(user_data["bonus_ton"])
+
+
+def sub_bonus_ton_balance(user_data: dict[str, Any], amount: Any) -> float:
+    amount = float(amount or 0)
+    if not math.isfinite(amount) or amount <= 0:
+        raise ValueError("deduction amount must be a finite positive number")
+    current = get_numeric_bonus_ton(user_data)
+    if amount > current:
+        raise ValueError("insufficient bonus ton balance")
+    user_data["bonus_ton"] = round(current - amount, 4)
+    uid = user_data.get("id") or user_data.get("user_id")
+    if uid and str(uid) in db.users and db.users[str(uid)] is not user_data:
+        db.users[str(uid)]["bonus_ton"] = user_data["bonus_ton"]
+    return float(user_data["bonus_ton"])
 
 
 def _ensure_user_game_stats(user_data: dict[str, Any]) -> bool:
@@ -121,6 +285,12 @@ def register_user_if_needed(user_id: int, username: str | None = None) -> dict[s
             "total_stars": 0,
             "balance_stars": 0,
             "balance_ton": 0,
+            "bonus_stars": 0,
+            "bonus_ton": 0,
+            "bonus_stars_cap": 0,
+            "bonus_ton_cap": 0,
+            "bonus_stars_wager_left": 0,
+            "bonus_ton_wager_left": 0,
             "balance_uah": 0,
             "registration_date": datetime.now().strftime("%d.%m.%Y %H:%M"),
             "has_review": False,
@@ -147,7 +317,10 @@ def register_user_if_needed(user_id: int, username: str | None = None) -> dict[s
         db.save_data()
     else:
         changed = False
-        db.users[key]["last_active"] = datetime.now().isoformat()
+        now_iso = datetime.now().isoformat()
+        last_active_raw = str(db.users[key].get("last_active") or "")
+        if not last_active_raw or last_active_raw[:16] != now_iso[:16]:
+            db.users[key]["last_active"] = now_iso
         if "id" not in db.users[key]:
             db.users[key]["id"] = int(user_id)
             changed = True
@@ -156,6 +329,12 @@ def register_user_if_needed(user_id: int, username: str | None = None) -> dict[s
             changed = True
         if "balance_ton" not in db.users[key]:
             db.users[key]["balance_ton"] = 0
+            changed = True
+        if "bonus_stars" not in db.users[key]:
+            db.users[key]["bonus_stars"] = 0
+            changed = True
+        if "bonus_ton" not in db.users[key]:
+            db.users[key]["bonus_ton"] = 0
             changed = True
         if "balance_uah" not in db.users[key]:
             db.users[key]["balance_uah"] = 0

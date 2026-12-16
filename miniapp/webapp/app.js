@@ -1389,6 +1389,28 @@ function fillStats() {
   const user = state.bootstrap?.user || {};
   $('starsBalance').textContent = fmt(profile.balance_stars, 2);
   $('tonBalance').textContent = fmt(profile.balance_ton, 4);
+  if ($('bonusStarsBalance')) $('bonusStarsBalance').textContent = fmt(profile.bonus_stars || 0, 2);
+  if ($('bonusTonBalance')) $('bonusTonBalance').textContent = fmt(profile.bonus_ton || 0, 4);
+  const starsWagerLeft = Number(profile.bonus_stars_wager_left || 0);
+  if ($('bonusStarsWagerHint')) {
+    if (starsWagerLeft > 0) {
+      $('bonusStarsWagerHint').style.display = 'inline';
+      $('bonusStarsWagerHint').textContent = ` · отыграть ${fmt(starsWagerLeft, 2)} ⭐`;
+    } else {
+      $('bonusStarsWagerHint').style.display = 'none';
+      $('bonusStarsWagerHint').textContent = '';
+    }
+  }
+  const tonWagerLeft = Number(profile.bonus_ton_wager_left || 0);
+  if ($('bonusTonWagerHint')) {
+    if (tonWagerLeft > 0) {
+      $('bonusTonWagerHint').style.display = 'inline';
+      $('bonusTonWagerHint').textContent = ` · отыграть ${fmt(tonWagerLeft, 4)} TON`;
+    } else {
+      $('bonusTonWagerHint').style.display = 'none';
+      $('bonusTonWagerHint').textContent = '';
+    }
+  }
   $('totalBought').textContent = fmt(profile.total_stars, 0);
   $('helloText').textContent = `Привет, ${user.first_name || user.username || 'друг'}! Mini App синхронизирован с ботом.`;
   const packageKeys = Object.keys(getStarPackages()).map(Number).sort((a, b) => a - b);
@@ -1407,8 +1429,20 @@ function renderHistory() {
   }
   list.className = 'stack-list';
   list.innerHTML = items.map(item => {
-    const title = item.type === 'stars' ? `${item.stars || 0} ⭐` : item.type === 'premium' ? `Premium ${item.months || 0} мес.` : item.type === 'ton_topup' ? `Пополнение ${fmt(item.ton_amount, 4)} TON` : item.type === 'withdraw_ton' ? `Вывод ${fmt(item.ton_amount, 4)} TON` : `Вывод ${item.stars || 0} ⭐`;
-    return `<div class="item-card"><div class="item-row"><strong>#${escapeHtml(String(item.id))} · ${escapeHtml(title)}</strong><span class="badge ${escapeHtml(item.status || 'pending')}">${escapeHtml(item.status || 'pending')}</span></div><div class="hint">${escapeHtml(item.date || '—')}</div><div class="hint">Оплата: ${escapeHtml(item.payment_method || '—')}</div></div>`;
+    let title = `Вывод ${item.stars || 0} ⭐`;
+    if (item.type === 'stars') title = `${item.stars || 0} ⭐`;
+    else if (item.type === 'premium') title = `Premium ${item.months || 0} мес.`;
+    else if (item.type === 'ton_topup') title = `Пополнение ${fmt(item.ton_amount, 4)} TON`;
+    else if (item.type === 'withdraw_ton') title = `Вывод ${fmt(item.ton_amount, 4)} TON`;
+    else if (item.type === 'gift_withdraw') title = `Вывод подарка: ${item.gift_label || 'Подарок'}`;
+
+    let detailsLine = `Оплата: ${escapeHtml(item.payment_method || '—')}`;
+    if (item.type === 'withdraw_ton') {
+      detailsLine = `Кошелёк: ${escapeHtml(item.ton_address || '—')}`;
+    } else if (item.type === 'gift_withdraw') {
+      detailsLine = `Оценка: ${fmt(item.stars_value || 0, 0)} ⭐`;
+    }
+    return `<div class="item-card"><div class="item-row"><strong>#${escapeHtml(String(item.id))} · ${escapeHtml(title)}</strong><span class="badge ${escapeHtml(item.status || 'pending')}">${escapeHtml(item.status || 'pending')}</span></div><div class="hint">${escapeHtml(item.date || '—')}</div><div class="hint">${detailsLine}</div></div>`;
   }).join('');
 }
 
@@ -1511,7 +1545,10 @@ function renderAdminPromocodes(items) {
   wrap.innerHTML = list.map((item) => {
     const used = Number(item.used_count || 0);
     const max = Number(item.max_uses || 0);
-    return `<div class="item-card"><div class="item-row"><strong>${escapeHtml(item.code || '')}</strong><span class="badge ${item.active ? 'confirmed' : 'cancelled'}">${item.active ? 'active' : 'inactive'}</span></div><div class="hint">Использовано ${used}/${max} · ${fmt(item.amount_stars || 0, 0)} ⭐</div></div>`;
+    const currency = (item.currency || 'stars') === 'ton' ? 'TON' : '⭐';
+    const amount = currency === 'TON' ? fmt(item.amount_ton || 0, 4) : fmt(item.amount_stars || 0, 0);
+    const targetLabel = (item.balance_target || 'main') === 'bonus' ? '🎁 Бонусный' : '💳 Основной';
+    return `<div class="item-card"><div class="item-row"><strong>${escapeHtml(item.code || '')}</strong><span class="badge ${item.active ? 'confirmed' : 'cancelled'}">${item.active ? 'active' : 'inactive'}</span></div><div class="item-row" style="margin-top:4px;"><div class="hint">Использовано ${used}/${max} · ${amount} ${currency} · ${targetLabel}</div><button type="button" class="ghost danger-btn small" onclick="adminDeletePromocode('${escapeHtml(item.code || '')}')">Удалить</button></div></div>`;
   }).join('');
 }
 
@@ -1821,6 +1858,18 @@ function renderAdminDashboard() {
   if ($('adminPremiumJson')) {
     $('adminPremiumJson').value = JSON.stringify(dash.prices?.premium_prices || state.bootstrap?.pricing?.premium_prices || {}, null, 2);
   }
+  if ($('adminTonRateInput')) {
+    $('adminTonRateInput').value = Number(dash.prices?.ton_rate ?? state.bootstrap?.pricing?.ton_rate ?? 200);
+  }
+  if ($('adminBonusWagerInput')) {
+    $('adminBonusWagerInput').value = Number(dash.prices?.bonus_wager_x ?? state.bootstrap?.pricing?.bonus_wager_x ?? 2);
+  }
+  if ($('adminStarPackagesTonJson')) {
+    $('adminStarPackagesTonJson').value = JSON.stringify(dash.prices?.star_packages_ton || state.bootstrap?.pricing?.star_packages_ton || {}, null, 2);
+  }
+  if ($('adminPremiumTonJson')) {
+    $('adminPremiumTonJson').value = JSON.stringify(dash.prices?.premium_prices_ton || state.bootstrap?.pricing?.premium_prices_ton || {}, null, 2);
+  }
   const gameRtp = dash.prices?.game_rtp_percent || state.bootstrap?.pricing?.game_rtp_percent || {};
   if ($('adminRtpMines')) $('adminRtpMines').value = Number(gameRtp.mines || 95);
   if ($('adminRtpCrash')) $('adminRtpCrash').value = Number(gameRtp.crash || 95);
@@ -1852,7 +1901,11 @@ async function loadAdminDashboard() {
   if (!state.bootstrap.pricing) state.bootstrap.pricing = {};
   if (data?.prices) {
     state.bootstrap.pricing.star_packages = data.prices.star_packages || state.bootstrap.pricing.star_packages;
+    state.bootstrap.pricing.star_packages_ton = data.prices.star_packages_ton || state.bootstrap.pricing.star_packages_ton;
     state.bootstrap.pricing.premium_prices = data.prices.premium_prices || state.bootstrap.pricing.premium_prices;
+    state.bootstrap.pricing.premium_prices_ton = data.prices.premium_prices_ton || state.bootstrap.pricing.premium_prices_ton;
+    if (data.prices.ton_rate !== undefined) state.bootstrap.pricing.ton_rate = data.prices.ton_rate;
+    if (data.prices.bonus_wager_x !== undefined) state.bootstrap.pricing.bonus_wager_x = data.prices.bonus_wager_x;
     state.bootstrap.pricing.nft_gift_prices = data.prices.nft_gift_prices || state.bootstrap.pricing.nft_gift_prices;
     state.bootstrap.pricing.nft_gift_images = data.prices.nft_gift_images || state.bootstrap.pricing.nft_gift_images;
     state.bootstrap.pricing.nft_case_chances = data.prices.nft_case_chances || state.bootstrap.pricing.nft_case_chances;
@@ -1921,11 +1974,15 @@ async function openCase(tier) {
   const wheelInner = card ? card.querySelector('.wheel-inner') : null;
   const resultEl = document.getElementById(`${tier}CaseResult`);
 
-  if (!state.bootstrap?.profile) state.bootstrap.profile = { balance_stars: 0, total_stars: 0 };
-  const currentBalance = Number(state.bootstrap.profile.balance_stars || 0);
+  if (!state.bootstrap?.profile) state.bootstrap.profile = { balance_stars: 0, bonus_stars: 0, total_stars: 0 };
+  const balanceMode = $('casesBalanceMode')?.value || 'main';
+  const currentBalance = balanceMode === 'bonus'
+    ? Number(state.bootstrap.profile.bonus_stars || 0)
+    : Number(state.bootstrap.profile.balance_stars || 0);
   if (currentBalance < cost) {
-    if (resultEl) resultEl.textContent = `Недостаточно звёзд. Нужно ${fmt(cost, 0)} ⭐`;
-    throw new Error(`Недостаточно звёзд. Нужно ${fmt(cost, 0)} ⭐`);
+    const label = balanceMode === 'bonus' ? 'на бонусном балансе' : 'на основном балансе';
+    if (resultEl) resultEl.textContent = `Недостаточно звёзд ${label}. Нужно ${fmt(cost, 0)} ⭐`;
+    throw new Error(`Недостаточно звёзд ${label}. Нужно ${fmt(cost, 0)} ⭐`);
   }
 
   state.caseOpening = true;
@@ -1935,7 +1992,7 @@ async function openCase(tier) {
     const data = await api('/api/casino/case/open', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ init_data: state.initData, tier }),
+      body: JSON.stringify({ init_data: state.initData, tier, balance_mode: balanceMode }),
     });
     const reward = resolveGiftValue(data?.case?.reward_item || {
       kind: 'stars',
@@ -2141,6 +2198,9 @@ function summaryFromResponse(type, data) {
   if (type === 'stars' || type === 'premium') {
     if (pd.type === 'mono') return `К оплате: ${fmt(pd.amount_uah)} грн\nКарта Mono: ${pd.mono_card}`;
     if (pd.type === 'ton_wallet') return `К оплате: ${fmt(pd.amount_ton, 4)} TON\nTON адрес: ${pd.ton_address}`;
+    if (Number.isFinite(Number(data.amount_ton)) && Number(data.amount_ton) > 0) {
+      return `Списание с TON баланса: ${fmt(data.amount_ton, 4)} TON`;
+    }
     return `Списание с TON баланса.\nЦена: ${fmt(data.price_uah)} грн`;
   }
   if (pd.type === 'mono') return `Будет зачислено: ${fmt(data.ton_amount, 4)} TON\nК оплате: ${fmt(pd.amount_uah)} грн\nКарта Mono: ${pd.mono_card}`;
@@ -2201,11 +2261,11 @@ async function previewStars() {
 
 async function createStarsOrder() {
   const data = await api('/api/orders/stars/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(currentStarsPayload()) });
-  if (data.instant) {
+  if (data.instant || data.upload_required === false) {
     const msg = data.message || 'Готово';
     toast(typeof msg === 'string' ? msg : String(msg));
-    state.bootstrap.profile = data.profile;
-    state.bootstrap.transactions = data.transactions;
+    if (data.profile) state.bootstrap.profile = data.profile;
+    if (data.transactions) state.bootstrap.transactions = data.transactions;
     fillStats();
     renderHistory();
     switchTab('history');
@@ -2224,11 +2284,11 @@ async function previewPremium() {
 
 async function createPremiumOrder() {
   const data = await api('/api/orders/premium/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(currentPremiumPayload()) });
-  if (data.instant) {
+  if (data.instant || data.upload_required === false) {
     const msg = data.message || 'Оплачено';
     toast(typeof msg === 'string' ? msg : String(msg));
-    state.bootstrap.profile = data.profile;
-    state.bootstrap.transactions = data.transactions;
+    if (data.profile) state.bootstrap.profile = data.profile;
+    if (data.transactions) state.bootstrap.transactions = data.transactions;
     fillStats();
     renderHistory();
     switchTab('history');
@@ -2327,7 +2387,10 @@ async function uploadProof() {
 async function applyPromo() {
   const code = $('promoCode').value.trim();
   const data = await api('/api/promo/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ init_data: state.initData, code }) });
-  toast(`Начислено ${data.credited_stars} ⭐️`);
+  const unit = data.currency === 'ton' ? 'TON' : '⭐️';
+  const amountText = data.currency === 'ton' ? fmt(data.amount ?? data.credited_ton ?? 0, 4) : fmt(data.amount ?? data.credited_stars ?? 0, 0);
+  const where = data.balance_target === 'bonus' ? 'бонусный баланс' : 'основной баланс';
+  toast(`Начислено ${amountText} ${unit} на ${where}`);
   state.bootstrap.profile = data.profile;
   fillStats();
 }
@@ -2338,10 +2401,23 @@ async function sendSupport(category, text) {
   toast(typeof msg === 'string' ? msg : String(msg));
 }
 
-async function createWithdraw(asset, amount) {
-  const data = await api('/api/withdraw/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ init_data: state.initData, asset, amount }) });
+async function createWithdraw(asset, amount, tonAddress = null) {
+  const payload = { init_data: state.initData, asset, amount };
+  if (asset === 'ton') {
+    const addr = String(tonAddress || '').trim();
+    if (addr.length < 20 || /\s/.test(addr)) {
+      throw new Error('Введите корректный адрес TON-кошелька');
+    }
+    payload.ton_address = addr;
+  }
+  const data = await api('/api/withdraw/create', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
   const msg = data?.message || 'Заявка отправлена';
   toast(typeof msg === 'string' ? msg : String(msg));
+  if (data.profile) {
+    state.bootstrap.profile = data.profile;
+    fillStats();
+  }
+  if (asset === 'ton' && $('withdrawTonAddress')) $('withdrawTonAddress').value = '';
   state.bootstrap.transactions = data.transactions;
   renderHistory();
   switchTab('history');
@@ -2490,6 +2566,56 @@ async function adminSavePremiumPrices() {
   await loadAdminDashboard();
 }
 
+async function adminSaveTonRate() {
+  const tonRate = Number($('adminTonRateInput').value);
+  if (!Number.isFinite(tonRate) || tonRate <= 0) {
+    throw new Error('Введите корректный курс TON > 0');
+  }
+  await api('/api/admin/prices/ton-rate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ init_data: state.initData, ton_rate: tonRate }),
+  });
+  toast('Курс TON сохранён');
+  await loadAdminDashboard();
+}
+
+async function adminSaveBonusWager() {
+  const wagerX = Number($('adminBonusWagerInput').value);
+  if (!Number.isFinite(wagerX) || wagerX < 0 || wagerX > 100) {
+    throw new Error('Введите вейджер от 0 до 100');
+  }
+  await api('/api/admin/prices/bonus-wager', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ init_data: state.initData, bonus_wager_x: wagerX }),
+  });
+  toast('Вейджер бонуса сохранён');
+  await loadAdminDashboard();
+}
+
+async function adminSaveStarPackagesTon(isAuto = false) {
+  const packages = isAuto ? null : JSON.parse($('adminStarPackagesTonJson').value.trim());
+  await api('/api/admin/prices/star-packages-ton', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ init_data: state.initData, packages, auto: isAuto }),
+  });
+  toast(isAuto ? 'Stars в TON сброшены на авторасчёт' : 'Цены Stars в TON сохранены');
+  await loadAdminDashboard();
+}
+
+async function adminSavePremiumPricesTon(isAuto = false) {
+  const prices = isAuto ? null : JSON.parse($('adminPremiumTonJson').value.trim());
+  await api('/api/admin/prices/premium-ton', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ init_data: state.initData, prices, auto: isAuto }),
+  });
+  toast(isAuto ? 'Premium в TON сброшены на авторасчёт' : 'Цены Premium в TON сохранены');
+  await loadAdminDashboard();
+}
+
 async function adminSaveNftPrices() {
   const prices = {};
   document.querySelectorAll('[data-nft-model]').forEach((input) => {
@@ -2625,23 +2751,49 @@ async function adminSaveCoinSettings() {
 }
 
 async function adminCreatePromocode() {
-  const code = $('adminPromoCode').value.trim();
-  const maxUses = Number($('adminPromoMaxUses').value || 0);
-  const amountStars = Number($('adminPromoAmount').value || 0);
+  const code = $('adminPromoCode')?.value.trim() || '';
+  const maxUses = Number($('adminPromoMaxUses')?.value || 0);
+  const amount = Number($('adminPromoAmount')?.value || 0);
+  const currency = $('adminPromoCurrency')?.value || 'stars';
+  const balanceTarget = $('adminPromoTarget')?.value || 'bonus';
+  if (code.length < 2) {
+    throw new Error('Введите код промокода (минимум 2 символа)');
+  }
+  if (!Number.isFinite(maxUses) || maxUses <= 0) {
+    throw new Error('Укажите количество активаций больше 0');
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Укажите сумму начисления больше 0');
+  }
   await api('/api/admin/promocodes/create', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       init_data: state.initData,
       code,
-      max_uses: maxUses,
-      amount_stars: amountStars,
+      max_uses: Math.round(maxUses),
+      amount,
+      amount_stars: currency === 'stars' ? Math.round(amount) : null,
+      currency,
+      balance_target: balanceTarget,
     }),
   });
   toast('Промокод создан');
   $('adminPromoCode').value = '';
   await loadAdminDashboard();
 }
+
+async function adminDeletePromocode(code) {
+  if (!code) return;
+  await api('/api/admin/promocodes/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ init_data: state.initData, code }),
+  });
+  toast('Промокод удалён');
+  await loadAdminDashboard();
+}
+window.adminDeletePromocode = adminDeletePromocode;
 
 async function adminTrackUser() {
   const identifier = $('adminTrackInput').value.trim();
@@ -2654,7 +2806,40 @@ async function adminTrackUser() {
   state.adminTrackedUserId = Number.isFinite(trackedId) && trackedId > 0 ? trackedId : null;
   if ($('adminResetMinesBtn')) $('adminResetMinesBtn').disabled = !state.adminTrackedUserId;
   if ($('adminResetAllGamesBtn')) $('adminResetAllGamesBtn').disabled = !state.adminTrackedUserId;
+  if ($('adminAdjBalanceBtn')) $('adminAdjBalanceBtn').disabled = !state.adminTrackedUserId;
   $('adminTrackResult').textContent = JSON.stringify(data, null, 2);
+}
+
+async function adminAdjustUserBalance() {
+  if (!state.adminTrackedUserId) {
+    toast('Сначала найдите пользователя', 'error');
+    return;
+  }
+  const currency = $('adminAdjCurrency')?.value || 'stars';
+  const balanceTarget = $('adminAdjTarget')?.value || 'main';
+  const amount = Number($('adminAdjAmount')?.value || 0);
+  const reason = ($('adminAdjReason')?.value || '').trim();
+  if (!Number.isFinite(amount) || amount === 0) {
+    throw new Error('Введите ненулевую сумму');
+  }
+  if (reason.length < 3) {
+    throw new Error('Укажите причину (минимум 3 символа)');
+  }
+  await api('/api/admin/users/balance-adjustment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      init_data: state.initData,
+      user_id: state.adminTrackedUserId,
+      currency,
+      balance_target: balanceTarget,
+      amount,
+      reason,
+    }),
+  });
+  toast('Баланс пользователя обновлён');
+  if ($('adminAdjAmount')) $('adminAdjAmount').value = '';
+  await adminTrackUser();
 }
 
 async function adminResetTrackedUserMines() {
@@ -2825,6 +3010,7 @@ async function playCoin() {
         amount: Number($('coinAmount').value || 0),
         currency: $('coinCurrency').value,
         choice: $('coinChoice').value,
+        balance_mode: $('coinBalanceMode')?.value || 'main',
       })
     });
 
@@ -2961,6 +3147,25 @@ function setCrashButtons(active) {
   }
 }
 
+function markCrashBusted(crashPoint, message = null) {
+  state.crashActive = false;
+  state.crashSession = null;
+  const stage = document.querySelector('.crash-stage');
+  const live = $('crashLiveValue');
+  const rocket = $('crashRocket');
+  if (stage) {
+    stage.classList.remove('is-running');
+    stage.classList.add('is-crashed');
+  }
+  if (rocket) rocket.textContent = '💥';
+  if (live) live.textContent = `💥 ${fmt(crashPoint, 2)}x`;
+  if ($('crashResult')) {
+    $('crashResult').textContent = message || `💥 Раунд упал на ${fmt(crashPoint, 2)}x!`;
+  }
+  setCrashButtons(false);
+  updateCrashActionButtons(false);
+}
+
 async function finishCrashSession() {
   const data = await api('/api/games/crash/finish', {
     method: 'POST',
@@ -2971,11 +3176,7 @@ async function finishCrashSession() {
   state.bootstrap.games = data.games;
   fillStats();
   renderGameStats();
-  setCrashButtons(false);
-  updateCrashActionButtons(false);
-  state.crashSession = null;
-  state.crashActive = false;
-  $('crashResult').textContent = `Раунд упал на ${fmt(data.crash_point, 2)}x. Вы не успели забрать.`;
+  markCrashBusted(data.crash_point, `💥 Раунд упал на ${fmt(data.crash_point, 2)}x. Вы не успели забрать.`);
 }
 
 async function cashoutCrash() {
@@ -2993,13 +3194,20 @@ async function cashoutCrash() {
     state.bootstrap.games = data.games;
     fillStats();
     renderGameStats();
-    const resultText = data.won
-      ? `Вы успели! Выплата ${fmt(data.payout, 4)} по x${fmt(data.cashout_x, 2)}.`
-      : `Вы не успели: раунд упал на ${fmt(data.crash_point, 2)}x.`;
-    $('crashResult').textContent = resultText;
+    if (data.won) {
+      state.crashActive = false;
+      state.crashSession = null;
+      document.querySelector('.crash-stage')?.classList.remove('is-running');
+      updateCrashActionButtons(false);
+      $('crashResult').textContent = `Вы успели! Выплата ${fmt(data.payout, 4)} по x${fmt(data.cashout_x, 2)}.`;
+    } else {
+      markCrashBusted(data.crash_point, `💥 Вы не успели: раунд упал на ${fmt(data.crash_point, 2)}x.`);
+    }
   } catch (err) {
-    $('crashResult').textContent = err.message;
-  } finally {
+    const alreadyCrashed = document.querySelector('.crash-stage')?.classList.contains('is-crashed');
+    if (!alreadyCrashed) {
+      $('crashResult').textContent = err.message;
+    }
     state.crashSession = null;
     state.crashActive = false;
     updateCrashActionButtons(false);
@@ -3010,12 +3218,21 @@ async function animateCrash() {
   const live = $('crashLiveValue');
   const stage = document.querySelector('.crash-stage');
   const stream = $('crashMultiplierStream');
-  if (stage) stage.classList.add('is-running');
+  const rocket = $('crashRocket');
+  if (stage) {
+    stage.classList.remove('is-crashed');
+    stage.classList.add('is-running');
+  }
+  if (rocket) rocket.textContent = '🚀';
   if (stream) stream.replaceChildren();
   updateCrashGraph([]);
   state.crashCurrentX = 1.0;
   let nextCoefficient = 1.1;
   const history = [1.0];
+  let stepCount = 0;
+  let tickInFlight = false;
+  let crashedByServer = false;
+
   while (state.crashActive) {
     let step = 0.01;
     if (state.crashCurrentX >= 3.50) {
@@ -3030,6 +3247,30 @@ async function animateCrash() {
     if (state.crashCurrentX >= nextCoefficient) {
       spawnCrashCoefficient(state.crashCurrentX);
       nextCoefficient = state.crashCurrentX + Math.max(0.18, state.crashCurrentX * 0.13);
+    }
+    stepCount += 1;
+    if (stepCount % 3 === 0 && !tickInFlight && state.crashActive) {
+      tickInFlight = true;
+      const checkX = state.crashCurrentX;
+      api('/api/games/crash/tick', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ init_data: state.initData, current_x: checkX })
+      }).then((tickRes) => {
+        if (tickRes?.crashed && state.crashActive) {
+          crashedByServer = true;
+          if (tickRes.profile) state.bootstrap.profile = tickRes.profile;
+          if (tickRes.games) state.bootstrap.games = tickRes.games;
+          fillStats();
+          renderGameStats();
+          markCrashBusted(tickRes.crash_point, `💥 Раунд упал на ${fmt(tickRes.crash_point, 2)}x!`);
+        }
+      }).catch(() => {}).finally(() => {
+        tickInFlight = false;
+      });
+    }
+    if (crashedByServer || !state.crashActive) {
+      break;
     }
     if (state.crashCurrentX >= 100.0) {
       break;
@@ -3049,11 +3290,12 @@ async function playCrash() {
   state.crashActive = true;
   const amount = Number($('crashAmount').value || 0);
   const currency = $('crashCurrency').value;
+  const balanceMode = $('crashBalanceMode')?.value || 'main';
   try {
     const data = await api('/api/games/crash/play', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ init_data: state.initData, amount, currency, auto_cashout: null })
+      body: JSON.stringify({ init_data: state.initData, amount, currency, auto_cashout: null, balance_mode: balanceMode })
     });
     state.bootstrap.profile = data.profile;
     state.bootstrap.games = data.games;
@@ -3289,7 +3531,8 @@ async function playPlinko() {
         currency,
         rows,
         risk,
-        balls: ballsCount
+        balls: ballsCount,
+        balance_mode: $('plinkoBalanceMode')?.value || 'main'
       })
     });
 
@@ -3575,7 +3818,8 @@ async function playTower() {
         init_data: state.initData,
         amount: Number($('towerAmount').value || 0),
         currency: $('towerCurrency').value,
-        difficulty: towerDifficulty
+        difficulty: towerDifficulty,
+        balance_mode: $('towerBalanceMode')?.value || 'main'
       })
     });
 
@@ -3881,7 +4125,8 @@ async function playBlackjack() {
       body: JSON.stringify({
         init_data: state.initData,
         amount: Number($('bjAmount').value || 0),
-        currency: $('bjCurrency').value
+        currency: $('bjCurrency').value,
+        balance_mode: $('bjBalanceMode')?.value || 'main'
       })
     });
     if (data.profile) state.bootstrap.profile = data.profile;
@@ -4481,6 +4726,7 @@ async function playUpgrade() {
       gift_id: upgradeState.mode === 'inventory' ? upgradeState.selectedInventoryGiftId : null,
       stars_amount: upgradeState.mode === 'stars' ? betValue : null,
       target_model: upgradeState.selectedTargetModel,
+      balance_mode: 'main',
     };
 
     const data = await api('/api/games/upgrade/play', {
@@ -4641,7 +4887,7 @@ function bind() {
   $('tonOrderBtn').addEventListener('click', () => createTonOrder().catch(e => toast(e.message, 'error')));
 
   $('withdrawStarsBtn').addEventListener('click', () => createWithdraw('stars', Number($('withdrawStarsAmount').value || 0)).catch(e => toast(e.message, 'error')));
-  $('withdrawTonBtn').addEventListener('click', () => createWithdraw('ton', Number($('withdrawTonAmount').value || 0)).catch(e => toast(e.message, 'error')));
+  $('withdrawTonBtn').addEventListener('click', () => createWithdraw('ton', Number($('withdrawTonAmount').value || 0), $('withdrawTonAddress')?.value || '').catch(e => toast(e.message, 'error')));
   $('promoApplyBtn').addEventListener('click', () => applyPromo().catch(e => toast(e.message, 'error')));
   if ($('supportSendBtn')) $('supportSendBtn').addEventListener('click', () => sendSupport('support', $('supportText').value.trim()).catch(e => toast(e.message, 'error')));
   if ($('suggestionSendBtn')) $('suggestionSendBtn').addEventListener('click', () => sendSupport('suggestion', $('suggestionText').value.trim()).catch(e => toast(e.message, 'error')));
@@ -4735,6 +4981,12 @@ function bind() {
   if ($('adminReloadBtn')) $('adminReloadBtn').addEventListener('click', () => loadAdminDashboard().catch(e => toast(e.message, 'error')));
   if ($('adminSaveStarPackagesBtn')) $('adminSaveStarPackagesBtn').addEventListener('click', () => adminSaveStarPackages().catch(e => toast(e.message, 'error')));
   if ($('adminSavePremiumBtn')) $('adminSavePremiumBtn').addEventListener('click', () => adminSavePremiumPrices().catch(e => toast(e.message, 'error')));
+  if ($('adminSaveTonRateBtn')) $('adminSaveTonRateBtn').addEventListener('click', () => adminSaveTonRate().catch(e => toast(e.message, 'error')));
+  if ($('adminSaveBonusWagerBtn')) $('adminSaveBonusWagerBtn').addEventListener('click', () => adminSaveBonusWager().catch(e => toast(e.message, 'error')));
+  if ($('adminSaveStarPackagesTonBtn')) $('adminSaveStarPackagesTonBtn').addEventListener('click', () => adminSaveStarPackagesTon(false).catch(e => toast(e.message, 'error')));
+  if ($('adminResetStarPackagesTonBtn')) $('adminResetStarPackagesTonBtn').addEventListener('click', () => adminSaveStarPackagesTon(true).catch(e => toast(e.message, 'error')));
+  if ($('adminSavePremiumTonBtn')) $('adminSavePremiumTonBtn').addEventListener('click', () => adminSavePremiumPricesTon(false).catch(e => toast(e.message, 'error')));
+  if ($('adminResetPremiumTonBtn')) $('adminResetPremiumTonBtn').addEventListener('click', () => adminSavePremiumPricesTon(true).catch(e => toast(e.message, 'error')));
   if ($('adminSaveNftPricesBtn')) $('adminSaveNftPricesBtn').addEventListener('click', () => adminSaveNftPrices().catch(e => toast(e.message, 'error')));
   if ($('adminSaveNftImagesBtn')) $('adminSaveNftImagesBtn').addEventListener('click', () => adminSaveNftImages().catch(e => toast(e.message, 'error')));
   if ($('adminSaveNftCaseChancesBtn')) $('adminSaveNftCaseChancesBtn').addEventListener('click', () => adminSaveNftCaseChances().catch(e => toast(e.message, 'error')));
@@ -4744,6 +4996,7 @@ function bind() {
   if ($('adminTrackBtn')) $('adminTrackBtn').addEventListener('click', () => adminTrackUser().catch(e => toast(e.message, 'error')));
   if ($('adminResetMinesBtn')) $('adminResetMinesBtn').addEventListener('click', () => adminResetTrackedUserMines().catch(e => toast(e.message, 'error')));
   if ($('adminResetAllGamesBtn')) $('adminResetAllGamesBtn').addEventListener('click', () => adminResetTrackedUserAllGames().catch(e => toast(e.message, 'error')));
+  if ($('adminAdjBalanceBtn')) $('adminAdjBalanceBtn').addEventListener('click', () => adminAdjustUserBalance().catch(e => toast(e.message, 'error')));
   if ($('adminBroadcastBtn')) $('adminBroadcastBtn').addEventListener('click', () => adminSendBroadcast().catch(e => toast(e.message, 'error')));
   if ($('adminClearStatsBtn')) $('adminClearStatsBtn').addEventListener('click', () => adminClearGameStats().catch(e => toast(e.message, 'error')));
   if ($('adminRejectAllPendingBtn')) $('adminRejectAllPendingBtn').addEventListener('click', () => adminRejectAllPending().catch(e => toast(e.message, 'error')));
@@ -4888,6 +5141,11 @@ async function loadTournaments() {
 
             ${t.criteria_summary || t.metric_title ? `<div style="font-size:12px; color:var(--muted,#8e9f96); margin-bottom:4px;">🎯 ${escapeHtml(t.criteria_summary || t.metric_title)}</div>` : ''}
             ${prizeLine ? `<div style="font-size:12px; margin-top:4px;">${prizeLine}</div>` : ''}
+            ${(t.created_by && state.bootstrap?.user?.id && String(t.created_by) === String(state.bootstrap.user.id) && t.status === 'finished' && !t.prizes_distributed) ? `
+              <div style="margin-top:8px;">
+                <button type="button" class="primary small" onclick="event.stopPropagation(); userDistributeTournamentPrizes('${t.id}')">🎁 Выдать призы</button>
+              </div>
+            ` : ''}
 
             ${miniLbHtml}
 
@@ -5667,6 +5925,178 @@ async function handleSaveCards() {
 window.loadAdminCards = loadAdminCards;
 window.handleSwitchCard = handleSwitchCard;
 window.handleSaveCards = handleSaveCards;
+
+// ─────────────────────────────────────────────────────────────
+// USER TOURNAMENT CREATION LOGIC
+// ─────────────────────────────────────────────────────────────
+
+function toggleUserTournamentForm(forceShow = null) {
+  const card = $('userTournCreateCard');
+  if (!card) return;
+  const shouldShow = forceShow === null ? card.style.display === 'none' : Boolean(forceShow);
+  card.style.display = shouldShow ? 'block' : 'none';
+  if (shouldShow) {
+    populateUserTournamentGiftSelects();
+    updateUserTournBankSummary();
+    handleUserMetricChange();
+  }
+}
+
+function handleUserMetricChange() {
+  const metric = $('userTournMetric')?.value || '';
+  const gamesWrap = $('userTournGamesWrap');
+  if (!gamesWrap) return;
+  if (metric === 'max_single_purchase' || metric === 'total_stars_bought') {
+    gamesWrap.style.display = 'none';
+  } else {
+    gamesWrap.style.display = 'block';
+  }
+}
+
+function setUserPrizeType(place, type) {
+  const btns = document.querySelectorAll(`.user-prize-type-btn[data-place="${place}"]`);
+  btns.forEach(b => b.classList.toggle('active', b.dataset.type === type));
+  const starsWrap = $(`userPrizeStarsWrap${place}`);
+  const nftWrap = $(`userPrizeNftWrap${place}`);
+  if (starsWrap) starsWrap.style.display = type === 'stars' ? 'block' : 'none';
+  if (nftWrap) nftWrap.style.display = type === 'nft' ? 'block' : 'none';
+  if (type === 'nft') populateUserTournamentGiftSelects();
+  updateUserTournBankSummary();
+}
+
+function populateUserTournamentGiftSelects() {
+  const inventory = Array.isArray(state.bootstrap?.inventory) ? state.bootstrap.inventory : [];
+  const gifts = inventory.filter(item => item && item.kind === 'gift' && item.id);
+  for (let place = 1; place <= 3; place++) {
+    const sel = $(`userTournGiftSelect${place}`);
+    if (!sel) continue;
+    const prev = sel.value;
+    if (!gifts.length) {
+      sel.innerHTML = '<option value="">Нет подарков в инвентаре</option>';
+    } else {
+      sel.innerHTML = '<option value="">— Выберите подарок —</option>' + gifts.map(g => {
+        const label = escapeHtml(g.label || g.name || g.model || 'Подарок');
+        const val = fmt(g.value || 0, 0);
+        return `<option value="${escapeHtml(String(g.id))}">${label} (${val} ⭐)</option>`;
+      }).join('');
+      if (prev && gifts.some(g => String(g.id) === String(prev))) {
+        sel.value = prev;
+      }
+    }
+  }
+}
+
+function updateUserTournBankSummary() {
+  const el = $('userTournBankSummary');
+  if (!el) return;
+  let starsBank = 0;
+  let giftsCount = 0;
+  for (let place = 1; place <= 3; place++) {
+    const activeBtn = document.querySelector(`.user-prize-type-btn.active[data-place="${place}"]`);
+    const type = activeBtn?.dataset?.type || 'stars';
+    if (type === 'nft') {
+      const giftId = $(`userTournGiftSelect${place}`)?.value || '';
+      if (giftId) giftsCount += 1;
+    } else {
+      const val = Number($(`userTournPrize${place}`)?.value || 0);
+      if (Number.isFinite(val) && val > 0) starsBank += val;
+    }
+  }
+  const parts = [];
+  if (starsBank > 0) parts.push(`${fmt(starsBank, 2)} ⭐`);
+  if (giftsCount > 0) parts.push(`${giftsCount} подарк(ов)`);
+  el.textContent = `Банк к списанию: ${parts.length ? parts.join(' + ') : '0 ⭐'}`;
+}
+
+async function createUserTournament() {
+  const title = $('userTournTitle')?.value.trim();
+  if (!title) {
+    toast('Введите название турнира', 'error');
+    return;
+  }
+  const desc = $('userTournDesc')?.value.trim() || '';
+  const metric = $('userTournMetric')?.value || 'max_single_win';
+  const games = [];
+  const isPurchaseMetric = (metric === 'max_single_purchase' || metric === 'total_stars_bought');
+  if (!isPurchaseMetric) {
+    ['Mines', 'Crash', 'Roulette', 'Coin', 'Cases', 'Tower', 'Plinko', 'Blackjack', 'Dice', 'Upgrade'].forEach(name => {
+      const el = $(`userTournGame${name}`);
+      if (el && el.checked) games.push(el.value);
+    });
+  }
+  const startTime = $('userTournStartTime')?.value || null;
+  const endTime = $('userTournEndTime')?.value || null;
+  const prizes = [];
+  for (let place = 1; place <= 3; place++) {
+    const activeBtn = document.querySelector(`.user-prize-type-btn.active[data-place="${place}"]`);
+    const prizeType = activeBtn?.dataset?.type || 'stars';
+    if (prizeType === 'nft') {
+      const giftId = $(`userTournGiftSelect${place}`)?.value?.trim() || '';
+      if (!giftId) {
+        toast(`Выберите подарок из инвентаря для ${place} места`, 'error');
+        return;
+      }
+      prizes.push({ place, prize_type: 'nft', gift_id: giftId });
+    } else {
+      const reward = Number($(`userTournPrize${place}`)?.value || 0);
+      if (reward > 0) {
+        prizes.push({ place, prize_type: 'stars', reward });
+      }
+    }
+  }
+  try {
+    const res = await api('/api/tournaments/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        init_data: state.initData,
+        title,
+        description: desc,
+        metric,
+        games,
+        start_time: startTime,
+        end_time: endTime,
+        prizes,
+      }),
+    });
+    if (res?.ok) {
+      toast('🏆 Турнир создан! Банк списан.');
+      if (res.profile) state.bootstrap.profile = res.profile;
+      if (res.inventory) state.bootstrap.inventory = res.inventory;
+      fillStats();
+      renderInventory();
+      $('userTournTitle').value = '';
+      $('userTournDesc').value = '';
+      toggleUserTournamentForm(false);
+      await loadTournaments();
+    }
+  } catch (err) {
+    toast(err.message || 'Ошибка при создании турнира', 'error');
+  }
+}
+
+window.toggleUserTournamentForm = toggleUserTournamentForm;
+window.handleUserMetricChange = handleUserMetricChange;
+window.setUserPrizeType = setUserPrizeType;
+window.updateUserTournBankSummary = updateUserTournBankSummary;
+window.createUserTournament = createUserTournament;
+
+async function userDistributeTournamentPrizes(tournId) {
+  try {
+    const res = await api('/api/tournaments/distribute-prizes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ init_data: state.initData, tournament_id: tournId }),
+    });
+    if (res?.ok) {
+      toast(`Призы выданы (${res.distributed_count} победителей)`);
+      await loadTournaments();
+    }
+  } catch (err) {
+    toast(err.message || 'Ошибка при выдаче призов', 'error');
+  }
+}
+window.userDistributeTournamentPrizes = userDistributeTournamentPrizes;
 
 if (!enforceTelegramClient()) {
   console.warn('Доступ заблокирован: Mini App открыт вне Telegram.');

@@ -1204,6 +1204,14 @@ input[type="file"]::file-selector-button {
   text-shadow: 0 0 24px rgba(111,99,255,.24);
   z-index: 5;
 }
+.crash-stage.is-crashed {
+  border-color: rgba(248, 113, 113, 0.55);
+  box-shadow: inset 0 0 40px rgba(239, 68, 68, 0.16);
+}
+.crash-stage.is-crashed .crash-multiplier {
+  color: #f87171;
+  text-shadow: 0 0 24px rgba(239, 68, 68, 0.4);
+}
 
 @media (max-width: 600px) {
   .crash-stage { min-height: 300px; padding: 12px; }
@@ -4423,7 +4431,8 @@ button.primary:not(:disabled):hover::before {
   align-items: center;
 }
 
-.prize-type-btn {
+.prize-type-btn,
+.user-prize-type-btn {
   font-size: 11px;
   padding: 4px 10px;
   border-radius: 8px;
@@ -4438,7 +4447,8 @@ button.primary:not(:disabled):hover::before {
   transition: all 0.15s ease;
 }
 
-.prize-type-btn.active {
+.prize-type-btn.active,
+.user-prize-type-btn.active {
   border-color: var(--accent, #6366f1);
   background: var(--accent, #6366f1);
   color: #fff;
